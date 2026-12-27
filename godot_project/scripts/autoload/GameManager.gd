@@ -1,0 +1,757 @@
+extends Node
+## Global match state machine (LOBBY -> COUNTDOWN -> PLAYING -> ROUND_OVER -> MATCH_OVER),
+## 3 match modes (Last Tank Standing, Deathmatch, King of the Hill),
+## 10-tank roster metadata, player sessions, stats, and colors (P1-P8).
+
+signal roster_changed
+signal player_joined(player_id: int)
+signal player_updated(player_id: int)
+signal player_left(player_id: int)
+signal match_phase_changed(new_phase: String)
+signal match_config_changed
+signal kill_feed_event(killer_id: int, killer_tank: String, victim_id: int, victim_tank: String)
+signal stats_updated
+
+enum Phase { LOBBY, COUNTDOWN, PLAYING, ROUND_OVER, MATCH_OVER }
+enum MatchMode { LAST_TANK_STANDING, DEATHMATCH, KING_OF_THE_HILL, ZOMBIES }
+enum MapId { INDUSTRIAL_YARD, SCORCHED_BATTLEFIELD }
+
+const PLAYER_COLORS := [
+	Color("#ff4d4d"), # P1 Red
+	Color("#3b82f6"), # P2 Blue
+	Color("#22c55e"), # P3 Green
+	Color("#facc15"), # P4 Yellow
+	Color("#a855f7"), # P5 Purple
+	Color("#f97316"), # P6 Orange
+	Color("#06b6d4"), # P7 Cyan
+	Color("#ec4899"), # P8 Pink
+]
+
+const TANK_ROSTER := [
+	{
+		"id": "cowboy", "name": "Cowboy", "role": "Infantry",
+		"accent": "#c28b52", "max_hp": 4, "speed": 7.6, "turn_speed": 4.2,
+		"fire_cd": 0.42, "proj_speed": 26.0, "proj_dmg": 1.0,
+		"special_ammo": "AP-Slugs", "special_max": 10,
+		"super_name": "Fan the Hammer", "super_cd": 8.0,
+		"ultra_name": "High Noon Duel", "ultra_kills": 1, "ultra_hits": 5,
+		"glb": "res://assets/tanks/cowboy.glb",
+	},
+	{
+		"id": "pyro", "name": "Pyro", "role": "Infantry",
+		"accent": "#f97316", "max_hp": 4, "speed": 7.4, "turn_speed": 4.0,
+		"fire_cd": 0.30, "proj_speed": 18.0, "proj_dmg": 0.75,
+		"special_ammo": "Thermite", "special_max": 8,
+		"super_name": "Flame Jet", "super_cd": 9.0,
+		"ultra_name": "Fire Tornado", "ultra_kills": 1, "ultra_hits": 3,
+		"glb": "res://assets/tanks/pyro.glb",
+	},
+	{
+		"id": "slugger", "name": "Slugger", "role": "Infantry",
+		"accent": "#eab308", "max_hp": 5, "speed": 7.0, "turn_speed": 3.8,
+		"fire_cd": 0.56, "proj_speed": 22.0, "proj_dmg": 1.25,
+		"special_ammo": "Breacher", "special_max": 8,
+		"super_name": "Wrecking Ram", "super_cd": 9.0,
+		"ultra_name": "Earthshaker Leap", "ultra_kills": 1, "ultra_hits": 0,
+		"glb": "res://assets/tanks/slugger.glb",
+	},
+	{
+		"id": "ninja", "name": "Ninja", "role": "Scout",
+		"accent": "#9333ea", "max_hp": 3, "speed": 9.4, "turn_speed": 5.2,
+		"fire_cd": 0.34, "proj_speed": 30.0, "proj_dmg": 0.9,
+		"special_ammo": "AP-Slugs", "special_max": 10,
+		"super_name": "Shuriken Dance", "super_cd": 10.0,
+		"ultra_name": "Samurai Slash", "ultra_kills": 1, "ultra_hits": 5,
+		"glb": "res://assets/tanks/ninja.glb",
+	},
+	{
+		"id": "spectre", "name": "Spectre", "role": "Scout",
+		"accent": "#22d3ee", "max_hp": 3, "speed": 9.0, "turn_speed": 5.0,
+		"fire_cd": 0.48, "proj_speed": 36.0, "proj_dmg": 1.15,
+		"special_ammo": "AP-Slugs", "special_max": 10,
+		"super_name": "Arc Tether", "super_cd": 10.0,
+		"ultra_name": "Lightning Orb", "ultra_kills": 1, "ultra_hits": 3,
+		"glb": "res://assets/tanks/spectre.glb",
+	},
+	{
+		"id": "boomer", "name": "Boomer", "role": "Scout",
+		"accent": "#ef4444", "max_hp": 3, "speed": 9.2, "turn_speed": 5.1,
+		"fire_cd": 0.40, "proj_speed": 24.0, "proj_dmg": 0.9,
+		"special_ammo": "Ricochet", "special_max": 10,
+		"super_name": "Ricochet Blitz", "super_cd": 8.0,
+		"ultra_name": "Sawblade Cyclone", "ultra_kills": 1, "ultra_hits": 3,
+		"glb": "res://assets/tanks/boomer.glb",
+	},
+	{
+		"id": "artillery", "name": "Artillery", "role": "Destroyer",
+		"accent": "#84a94d", "max_hp": 4, "speed": 6.2, "turn_speed": 3.4,
+		"fire_cd": 0.72, "proj_speed": 28.0, "proj_dmg": 1.5,
+		"special_ammo": "Flak", "special_max": 8,
+		"super_name": "Cluster Mortar", "super_cd": 10.0,
+		"ultra_name": "Orbital Laser Sweep", "ultra_kills": 2, "ultra_hits": 0,
+		"glb": "res://assets/tanks/artillery.glb",
+	},
+	{
+		"id": "atomic", "name": "Atomic", "role": "Destroyer",
+		"accent": "#84cc16", "max_hp": 5, "speed": 6.0, "turn_speed": 3.2,
+		"fire_cd": 0.76, "proj_speed": 22.0, "proj_dmg": 1.6,
+		"special_ammo": "Breacher", "special_max": 8,
+		"super_name": "Reactor Pulse", "super_cd": 10.0,
+		"ultra_name": "Meltdown", "ultra_kills": 2, "ultra_hits": 0,
+		"glb": "res://assets/tanks/atomic.glb",
+	},
+	{
+		"id": "toxic", "name": "Toxic", "role": "Destroyer",
+		"accent": "#4ade80", "max_hp": 4, "speed": 6.8, "turn_speed": 3.6,
+		"fire_cd": 0.28, "proj_speed": 20.0, "proj_dmg": 0.7,
+		"special_ammo": "Thermite", "special_max": 8,
+		"super_name": "Sludge Cannon", "super_cd": 9.0,
+		"ultra_name": "Bio-Mortar Volley", "ultra_kills": 1, "ultra_hits": 3,
+		"glb": "res://assets/tanks/toxic.glb",
+	},
+	{
+		"id": "burster", "name": "Burster", "role": "Destroyer",
+		"accent": "#c0ca33", "max_hp": 5, "speed": 6.0, "turn_speed": 3.2,
+		"fire_cd": 0.58, "proj_speed": 24.0, "proj_dmg": 1.35,
+		"special_ammo": "Flak", "special_max": 8,
+		"super_name": "Micro-Swarm", "super_cd": 9.0,
+		"ultra_name": "Air Volley", "ultra_kills": 2, "ultra_hits": 0,
+		"glb": "res://assets/tanks/burster.glb",
+	},
+]
+
+const MAX_PLAYERS := 8
+const COUNTDOWN_DURATION := 3.4
+const ROUND_OVER_DURATION := 4.0
+
+var phase: int = Phase.LOBBY
+var match_mode: int = MatchMode.LAST_TANK_STANDING
+var map_id: int = MapId.INDUSTRIAL_YARD
+var rounds_to_win: int = 2       # BO3=2, BO5=3
+var dm_duration_sec: int = 180   # 120 / 180 / 300
+var koth_target_score: int = 30  # 20 / 30 / 45
+
+var round_number: int = 1
+var phase_timer: float = 0.0
+var match_winner_id: int = -1
+var round_winner_id: int = -1
+var round_winner_text: String = ""
+var next_after_round_is_match_over: bool = false
+
+# Co-op Zombies wave state
+var zombie_wave: int = 0
+var zombie_buy_phase: bool = false
+var zombie_buy_timer: float = 0.0
+var zombies_left: int = 0
+
+# player_id (1..8) -> session dictionary
+var players: Dictionary = {}
+# token (String) -> player_id (int)
+var _token_to_id: Dictionary = {}
+
+
+func get_tank_info(tank_id: String) -> Dictionary:
+	for t in TANK_ROSTER:
+		if t.id == tank_id:
+			return t
+	return TANK_ROSTER[0]
+
+
+func get_player_color(player_id: int) -> Color:
+	return PLAYER_COLORS[(player_id - 1) % PLAYER_COLORS.size()]
+
+
+func get_phase_name() -> String:
+	match phase:
+		Phase.LOBBY: return "lobby"
+		Phase.COUNTDOWN: return "countdown"
+		Phase.PLAYING: return "playing"
+		Phase.ROUND_OVER: return "round_over"
+		Phase.MATCH_OVER: return "match_over"
+	return "lobby"
+
+
+func get_mode_name() -> String:
+	match match_mode:
+		MatchMode.LAST_TANK_STANDING: return "lts"
+		MatchMode.DEATHMATCH: return "dm"
+		MatchMode.KING_OF_THE_HILL: return "koth"
+		MatchMode.ZOMBIES: return "zombies"
+	return "lts"
+
+
+func get_mode_label() -> String:
+	match match_mode:
+		MatchMode.LAST_TANK_STANDING: return "LAST TANK STANDING"
+		MatchMode.DEATHMATCH: return "DEATHMATCH"
+		MatchMode.KING_OF_THE_HILL: return "KING OF THE HILL"
+		MatchMode.ZOMBIES: return "ZOMBIES CO-OP"
+	return "LAST TANK STANDING"
+
+
+func get_map_label() -> String:
+	if map_id == MapId.SCORCHED_BATTLEFIELD:
+		return "SCORCHED BATTLEFIELD"
+	return "INDUSTRIAL YARD"
+
+
+func get_map_name() -> String:
+	if map_id == MapId.SCORCHED_BATTLEFIELD:
+		return "scorched"
+	return "industrial"
+
+
+func set_map_id(new_map: int) -> void:
+	var clamped := clampi(new_map, MapId.INDUSTRIAL_YARD, MapId.SCORCHED_BATTLEFIELD)
+	if clamped == map_id:
+		return
+	map_id = clamped
+	AudioManager.play("tank_switch", -3.0, 1.05)
+	match_config_changed.emit()
+
+
+func set_map_by_name(mname: String) -> void:
+	if "scorch" in mname.to_lower():
+		set_map_id(MapId.SCORCHED_BATTLEFIELD)
+	else:
+		set_map_id(MapId.INDUSTRIAL_YARD)
+
+
+func get_host_player_id() -> int:
+	var ids := players.keys()
+	ids.sort()
+	for pid in ids:
+		if bool(players[pid].get("connected", true)):
+			return int(pid)
+	if not ids.is_empty():
+		return int(ids[0])
+	return 1
+
+
+func set_match_mode(mode: int) -> void:
+	match_mode = clampi(mode, MatchMode.LAST_TANK_STANDING, MatchMode.ZOMBIES)
+	AudioManager.play("tank_switch", -3.0, 1.1)
+	match_config_changed.emit()
+
+
+func set_match_mode_by_name(mname: String) -> void:
+	match mname.to_lower():
+		"dm", "deathmatch": set_match_mode(MatchMode.DEATHMATCH)
+		"koth", "king_of_the_hill": set_match_mode(MatchMode.KING_OF_THE_HILL)
+		"zombies", "zombie", "coop": set_match_mode(MatchMode.ZOMBIES)
+		_: set_match_mode(MatchMode.LAST_TANK_STANDING)
+
+
+func set_mode_option(val: int) -> void:
+	match match_mode:
+		MatchMode.LAST_TANK_STANDING:
+			rounds_to_win = 3 if val >= 3 else 2
+		MatchMode.DEATHMATCH:
+			if val in [120, 180, 300]:
+				dm_duration_sec = val
+		MatchMode.KING_OF_THE_HILL:
+			if val in [20, 30, 45]:
+				koth_target_score = val
+	AudioManager.play("tank_switch", -3.0, 1.2)
+	match_config_changed.emit()
+
+
+func get_config_json() -> Dictionary:
+	return {
+		"mode": get_mode_name(),
+		"mode_label": get_mode_label(),
+		"map": get_map_name(),
+		"map_label": get_map_label(),
+		"rounds_to_win": rounds_to_win,
+		"dm_duration_sec": dm_duration_sec,
+		"koth_target_score": koth_target_score,
+	}
+
+
+func get_roster_json() -> Array:
+	var out: Array = []
+	for t in TANK_ROSTER:
+		out.append({
+			"id": t.id, "name": t.name, "role": t.role, "accent": t.accent,
+			"max_hp": t.max_hp, "special_ammo": t.special_ammo,
+			"super_name": t.super_name, "ultra_name": t.ultra_name,
+		})
+	return out
+
+
+func register_or_reconnect(token: String, player_name: String, preferred_tank: String = "") -> Dictionary:
+	if token != "" and _token_to_id.has(token):
+		var pid: int = _token_to_id[token]
+		var sess: Dictionary = players[pid]
+		sess.connected = true
+		if player_name != "":
+			sess.name = player_name.substr(0, 14)
+		if preferred_tank != "" and phase == Phase.LOBBY:
+			sess.tank = get_tank_info(preferred_tank).id
+		player_updated.emit(pid)
+		roster_changed.emit()
+		return sess
+
+	var new_id := _allocate_player_id()
+	if new_id == -1:
+		return {}
+
+	var final_token := token if token != "" else _generate_token(new_id)
+	var default_tank_idx := (new_id - 1) % TANK_ROSTER.size()
+	var tank_id: String = TANK_ROSTER[default_tank_idx].id
+	if preferred_tank != "":
+		tank_id = get_tank_info(preferred_tank).id
+
+	var tinfo := get_tank_info(tank_id)
+	var col := get_player_color(new_id)
+	var session := {
+		"player_id": new_id,
+		"token": final_token,
+		"name": player_name.substr(0, 14) if player_name != "" else "P%d" % new_id,
+		"color": "#" + col.to_html(false),
+		"tank": tank_id,
+		"ready": false,
+		"connected": true,
+		"is_local": false,
+		"alive": true,
+		"respawn_left": 0.0,
+		"hp": tinfo.max_hp,
+		"max_hp": tinfo.max_hp,
+		"super_cd": 0.0,
+		"super_max_cd": tinfo.super_cd,
+		"ultra_kills": 0,
+		"ultra_hits": 0,
+		"ultra_req_kills": int(tinfo.ultra_kills),
+		"ultra_req_hits": int(tinfo.ultra_hits),
+		"ultra_kills_left": int(tinfo.ultra_kills),
+		"ultra_ready": false,
+		"special_ammo_count": tinfo.special_max,
+		"special_ammo_type": tinfo.special_ammo,
+		"round_wins": 0,
+		"score": 0,
+		"kills": 0,
+		"deaths": 0,
+		"damage_dealt": 0.0,
+		"scrap": 100,
+		"scrap_spent": 0,
+		"zombies_killed": 0,
+		"input": {
+			"move_x": 0.0, "move_y": 0.0,
+			"aim_x": 0.0, "aim_y": 0.0,
+			"fire_down": false, "fire_release": false,
+			"fire_mode": "release", "ammo_mode": "standard",
+			"simple_mode": false,
+			"super_pressed": false,
+			"ability_aiming": false,
+			"ability_aim_kind": "super",
+			"ability_aim_x": 0.0,
+			"ability_aim_y": 0.0,
+			"ability_fire": false,
+			"ability_fire_kind": "super",
+			"ability_smart_aim": false,
+		},
+	}
+	players[new_id] = session
+	_token_to_id[final_token] = new_id
+	AudioManager.play("lobby_join", -1.5)
+	player_joined.emit(new_id)
+	roster_changed.emit()
+	return session
+
+
+func add_local_player(tank_id: String = "cowboy") -> Dictionary:
+	for pid in players:
+		if players[pid].get("is_local", false):
+			return players[pid]
+	var sess := register_or_reconnect("local_host_p1", "HOST P1", tank_id)
+	if not sess.is_empty():
+		sess.is_local = true
+		sess.ready = true
+		player_updated.emit(sess.player_id)
+		roster_changed.emit()
+	return sess
+
+
+func add_ai_player(preferred_tank: String = "") -> Dictionary:
+	var bot_count := 0
+	var used_tanks: Array[String] = []
+	for pid in players:
+		if bool(players[pid].get("is_ai", false)):
+			bot_count += 1
+		used_tanks.append(str(players[pid].tank))
+	var chosen := preferred_tank
+	if chosen == "":
+		for t in TANK_ROSTER:
+			var tid := str(t.id)
+			if not (tid in used_tanks):
+				chosen = tid
+				break
+		if chosen == "":
+			chosen = str(TANK_ROSTER[bot_count % TANK_ROSTER.size()].id)
+	var tok := "ai_bot_%d_%d" % [bot_count + 1, randi() % 99999]
+	var bot_names := ["ACE", "BLITZ", "VIPER", "NOVA", "ROOK", "GHOST", "IRON", "KAI"]
+	var bname := "AI %s" % str(bot_names[bot_count % bot_names.size()])
+	var sess := register_or_reconnect(tok, bname, chosen)
+	if not sess.is_empty():
+		sess.is_ai = true
+		sess.ready = true
+		player_updated.emit(sess.player_id)
+		roster_changed.emit()
+	return sess
+
+
+func remove_last_ai_player() -> bool:
+	var last_pid := -1
+	for pid in players:
+		if bool(players[pid].get("is_ai", false)) and int(pid) > last_pid:
+			last_pid = int(pid)
+	if last_pid < 0:
+		return false
+	var tok: String = str(players[last_pid].get("token", ""))
+	if tok != "":
+		_token_to_id.erase(tok)
+	players.erase(last_pid)
+	roster_changed.emit()
+	return true
+
+
+func set_player_tank(player_id: int, tank_id: String) -> void:
+	if not players.has(player_id):
+		return
+	var info := get_tank_info(tank_id)
+	var s: Dictionary = players[player_id]
+	s.tank = info.id
+	s.hp = info.max_hp
+	s.max_hp = info.max_hp
+	s.super_max_cd = info.super_cd
+	s.ultra_req_kills = int(info.ultra_kills)
+	s.ultra_req_hits = int(info.ultra_hits)
+	s.ultra_kills_left = maxi(0, int(info.ultra_kills) - int(s.get("ultra_kills", 0)))
+	s.special_ammo_type = info.special_ammo
+	s.special_ammo_count = info.special_max
+	AudioManager.play("tank_switch", -3.0, randf_range(0.95, 1.08))
+	player_updated.emit(player_id)
+	roster_changed.emit()
+
+
+func cycle_player_tank(player_id: int, delta: int = 1) -> void:
+	if not players.has(player_id):
+		return
+	var cur: String = players[player_id].tank
+	var idx := 0
+	for i in range(TANK_ROSTER.size()):
+		if TANK_ROSTER[i].id == cur:
+			idx = i
+			break
+	var next_idx := posmod(idx + delta, TANK_ROSTER.size())
+	set_player_tank(player_id, TANK_ROSTER[next_idx].id)
+
+
+func set_player_ready(player_id: int, is_ready: bool) -> void:
+	if not players.has(player_id):
+		return
+	players[player_id].ready = is_ready
+	AudioManager.play("tank_switch", -3.0, 1.25 if is_ready else 0.85)
+	player_updated.emit(player_id)
+	roster_changed.emit()
+
+
+func mark_disconnected(player_id: int) -> void:
+	if players.has(player_id):
+		players[player_id].connected = false
+		players[player_id].input.move_x = 0.0
+		players[player_id].input.move_y = 0.0
+		players[player_id].input.fire_down = false
+		player_left.emit(player_id)
+		roster_changed.emit()
+
+
+func record_damage(attacker_id: int, victim_id: int, amount: float) -> void:
+	if attacker_id > 0 and attacker_id != victim_id and players.has(attacker_id):
+		players[attacker_id].damage_dealt = float(players[attacker_id].damage_dealt) + maxf(0.0, amount)
+
+
+func _check_ultra_unlock(s: Dictionary) -> void:
+	if bool(s.ultra_ready):
+		return
+	var req_k: int = int(s.get("ultra_req_kills", 1))
+	var req_h: int = int(s.get("ultra_req_hits", 0))
+	var cur_k: int = int(s.get("ultra_kills", 0))
+	var cur_h: int = int(s.get("ultra_hits", 0))
+	s.ultra_kills_left = maxi(0, req_k - cur_k)
+	if cur_k >= req_k and cur_h >= req_h:
+		s.ultra_ready = true
+		AudioManager.play("ultra_ready", -1.0)
+
+
+func record_shell_hit(attacker_id: int, victim_id: int) -> void:
+	if attacker_id <= 0 or attacker_id == victim_id or not players.has(attacker_id):
+		return
+	var k: Dictionary = players[attacker_id]
+	if bool(k.ultra_ready):
+		return
+	var req_h: int = int(k.get("ultra_req_hits", 0))
+	k.ultra_hits = mini(req_h, int(k.get("ultra_hits", 0)) + 1) if req_h > 0 else int(k.get("ultra_hits", 0))
+	_check_ultra_unlock(k)
+
+
+func consume_ultra_charge(player_id: int) -> void:
+	if not players.has(player_id):
+		return
+	var s: Dictionary = players[player_id]
+	s.ultra_ready = false
+	s.ultra_kills = 0
+	s.ultra_hits = 0
+	s.ultra_kills_left = int(s.get("ultra_req_kills", 1))
+
+
+func record_kill(victim_id: int, killer_id: int) -> void:
+	var victim_tank := "cowboy"
+	var killer_tank := ""
+	if players.has(victim_id):
+		var v: Dictionary = players[victim_id]
+		victim_tank = str(v.tank)
+		v.deaths = int(v.deaths) + 1
+		v.alive = false
+	if killer_id > 0 and killer_id != victim_id and players.has(killer_id):
+		var k: Dictionary = players[killer_id]
+		killer_tank = str(k.tank)
+		k.kills = int(k.kills) + 1
+		if match_mode == MatchMode.DEATHMATCH:
+			k.score = int(k.kills)
+		if not bool(k.ultra_ready):
+			var req_k: int = int(k.get("ultra_req_kills", 1))
+			k.ultra_kills = mini(req_k, int(k.get("ultra_kills", 0)) + 1)
+			_check_ultra_unlock(k)
+	kill_feed_event.emit(killer_id, killer_tank, victim_id, victim_tank)
+	stats_updated.emit()
+
+
+func add_koth_score(player_id: int, pts: int = 1) -> void:
+	if not players.has(player_id):
+		return
+	players[player_id].score = int(players[player_id].score) + pts
+	stats_updated.emit()
+
+
+func add_scrap(player_id: int, amount: int) -> void:
+	if not players.has(player_id) or amount <= 0:
+		return
+	players[player_id].scrap = int(players[player_id].get("scrap", 0)) + amount
+	stats_updated.emit()
+
+
+func spend_scrap(player_id: int, amount: int) -> bool:
+	if not players.has(player_id) or amount < 0:
+		return false
+	var cur: int = int(players[player_id].get("scrap", 0))
+	if cur < amount:
+		return false
+	players[player_id].scrap = cur - amount
+	players[player_id].scrap_spent = int(players[player_id].get("scrap_spent", 0)) + amount
+	stats_updated.emit()
+	return true
+
+
+func record_zombie_kill(killer_id: int, scrap_reward: int) -> void:
+	if killer_id > 0 and players.has(killer_id):
+		var k: Dictionary = players[killer_id]
+		k.zombies_killed = int(k.get("zombies_killed", 0)) + 1
+		k.kills = int(k.kills) + 1
+		k.score = int(k.zombies_killed)
+		k.scrap = int(k.get("scrap", 0)) + scrap_reward
+		if not bool(k.ultra_ready):
+			var req_k: int = int(k.get("ultra_req_kills", 1))
+			k.ultra_kills = mini(req_k, int(k.get("ultra_kills", 0)) + 1)
+			_check_ultra_unlock(k)
+	stats_updated.emit()
+
+
+func get_scoreboard_entries() -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	for pid in players:
+		var s: Dictionary = players[pid]
+		var info := get_tank_info(str(s.tank))
+		var primary_val: int = int(s.round_wins) if match_mode == MatchMode.LAST_TANK_STANDING else int(s.score)
+		rows.append({
+			"player_id": int(pid),
+			"name": str(s.name),
+			"color": str(s.color),
+			"tank_id": str(s.tank),
+			"tank_name": str(info.name),
+			"round_wins": int(s.round_wins),
+			"score": int(s.score),
+			"primary": primary_val,
+			"kills": int(s.kills),
+			"deaths": int(s.deaths),
+			"damage_dealt": snappedf(float(s.damage_dealt), 0.1),
+		})
+	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a.primary != b.primary:
+			return a.primary > b.primary
+		if a.kills != b.kills:
+			return a.kills > b.kills
+		if match_mode == MatchMode.DEATHMATCH and a.deaths != b.deaths:
+			return a.deaths < b.deaths
+		if a.damage_dealt != b.damage_dealt:
+			return a.damage_dealt > b.damage_dealt
+		return a.player_id < b.player_id
+	)
+	for i in range(rows.size()):
+		rows[i]["rank"] = i + 1
+	return rows
+
+
+func _reset_player_round_fields(reset_match_stats: bool) -> void:
+	for pid in players:
+		var s: Dictionary = players[pid]
+		var info := get_tank_info(str(s.tank))
+		s.alive = true
+		s.respawn_left = 0.0
+		s.hp = info.max_hp
+		s.max_hp = info.max_hp
+		s.super_cd = 0.0
+		s.super_max_cd = info.super_cd
+		s.special_ammo_count = info.special_max
+		s.special_ammo_type = info.special_ammo
+		if reset_match_stats:
+			s.round_wins = 0
+			s.score = 0
+			s.kills = 0
+			s.deaths = 0
+			s.damage_dealt = 0.0
+			s.scrap = 100
+			s.scrap_spent = 0
+			s.zombies_killed = 0
+			s.ultra_kills = 0
+			s.ultra_hits = 0
+			s.ultra_req_kills = int(info.ultra_kills)
+			s.ultra_req_hits = int(info.ultra_hits)
+			s.ultra_kills_left = int(info.ultra_kills)
+			s.ultra_ready = false
+		# Partial Ultra charge carries over between rounds in Last Tank Standing!
+
+
+func start_match() -> void:
+	Engine.time_scale = 1.0
+	if players.is_empty():
+		add_local_player("cowboy")
+	round_number = 1
+	zombie_wave = 0
+	zombie_buy_phase = false
+	zombie_buy_timer = 0.0
+	zombies_left = 0
+	match_winner_id = -1
+	round_winner_id = -1
+	round_winner_text = ""
+	next_after_round_is_match_over = false
+	_reset_player_round_fields(true)
+	phase = Phase.COUNTDOWN
+	phase_timer = COUNTDOWN_DURATION
+	stats_updated.emit()
+	match_phase_changed.emit(get_phase_name())
+
+
+func rematch_same_tanks() -> void:
+	start_match()
+
+
+func start_next_round() -> void:
+	Engine.time_scale = 1.0
+	round_number += 1
+	round_winner_id = -1
+	round_winner_text = ""
+	next_after_round_is_match_over = false
+	_reset_player_round_fields(false)
+	phase = Phase.COUNTDOWN
+	phase_timer = COUNTDOWN_DURATION
+	stats_updated.emit()
+	match_phase_changed.emit(get_phase_name())
+
+
+func begin_playing() -> void:
+	phase = Phase.PLAYING
+	if match_mode == MatchMode.DEATHMATCH:
+		phase_timer = float(dm_duration_sec)
+	else:
+		phase_timer = 0.0
+	match_phase_changed.emit(get_phase_name())
+
+
+func finish_round(winner_id: int, label_override: String = "") -> void:
+	if phase == Phase.ROUND_OVER or phase == Phase.MATCH_OVER or phase == Phase.LOBBY:
+		return
+	round_winner_id = winner_id
+	next_after_round_is_match_over = false
+
+	if match_mode == MatchMode.LAST_TANK_STANDING:
+		if winner_id > 0 and players.has(winner_id):
+			players[winner_id].round_wins = int(players[winner_id].round_wins) + 1
+			players[winner_id].score = int(players[winner_id].round_wins)
+			var tname := str(get_tank_info(str(players[winner_id].tank)).name).to_upper()
+			round_winner_text = "P%d %s WINS ROUND %d!" % [winner_id, tname, round_number]
+			if int(players[winner_id].round_wins) >= rounds_to_win:
+				match_winner_id = winner_id
+				next_after_round_is_match_over = true
+		else:
+			round_winner_text = "DRAW ROUND %d!" % round_number
+	else:
+		var ranked := get_scoreboard_entries()
+		if not ranked.is_empty():
+			match_winner_id = int(ranked[0].player_id)
+			round_winner_id = match_winner_id
+			round_winner_text = label_override if label_override != "" else ("P%d %s WINS!" % [match_winner_id, str(ranked[0].tank_name).to_upper()])
+		else:
+			round_winner_text = label_override if label_override != "" else "MATCH COMPLETE!"
+		next_after_round_is_match_over = true
+
+	if next_after_round_is_match_over:
+		AudioManager.play("match_win", 0.0)
+	else:
+		AudioManager.play("round_win", 0.0)
+
+	phase = Phase.ROUND_OVER
+	phase_timer = ROUND_OVER_DURATION
+	stats_updated.emit()
+	match_phase_changed.emit(get_phase_name())
+
+
+func enter_match_over() -> void:
+	Engine.time_scale = 1.0
+	phase = Phase.MATCH_OVER
+	phase_timer = 0.0
+	stats_updated.emit()
+	match_phase_changed.emit(get_phase_name())
+
+
+func return_to_lobby() -> void:
+	Engine.time_scale = 1.0
+	phase = Phase.LOBBY
+	phase_timer = 0.0
+	round_number = 1
+	zombie_wave = 0
+	zombie_buy_phase = false
+	zombie_buy_timer = 0.0
+	zombies_left = 0
+	match_winner_id = -1
+	round_winner_id = -1
+	round_winner_text = ""
+	next_after_round_is_match_over = false
+	for pid in players:
+		players[pid].alive = true
+		players[pid].respawn_left = 0.0
+		if not players[pid].get("is_local", false):
+			players[pid].ready = false
+	stats_updated.emit()
+	match_phase_changed.emit(get_phase_name())
+
+
+func _allocate_player_id() -> int:
+	for i in range(1, MAX_PLAYERS + 1):
+		if not players.has(i):
+			return i
+	return -1
+
+
+func _generate_token(player_id: int) -> String:
+	return "tk_%d_%d_%d" % [player_id, Time.get_unix_time_from_system(), randi() % 999999]

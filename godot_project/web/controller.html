@@ -1,0 +1,1572 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no,viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<title>XXXL Tank Controller</title>
+<style>
+  :root {
+    --bg: #0f141c;
+    --panel: rgba(20, 27, 38, 0.92);
+    --line: rgba(255,255,255,0.14);
+    --blue: #2f95ff;
+    --red: #ef3b3b;
+    --yellow: #facc15;
+    --purple: #a855f7;
+    --green: #22c55e;
+    --text: #f3f6fb;
+    --muted: #98a8be;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; width: 100vw; height: 100dvh; overflow: hidden;
+    background: radial-gradient(circle at 50% 35%, #1c2738, #0c1017 75%);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    touch-action: none; user-select: none; -webkit-user-select: none;
+  }
+
+  /* Portrait rotation blocker */
+  #rotate-prompt {
+    display: none; position: fixed; inset: 0; z-index: 99;
+    background: #0c1017; align-items: center; justify-content: center;
+    flex-direction: column; text-align: center; gap: 14px; padding: 24px;
+  }
+  #rotate-prompt .phone-ico { font-size: 56px; animation: tilt 1.6s ease-in-out infinite; }
+  @keyframes tilt { 0%,100%{transform:rotate(0)} 50%{transform:rotate(90deg)} }
+  @media (orientation: portrait) and (max-width: 900px) {
+    #rotate-prompt { display: flex; }
+  }
+
+  /* Top-right utility pills */
+  #top-utils {
+    position: fixed; top: 8px; right: 10px; z-index: 30;
+    display: flex; gap: 6px; align-items: center;
+  }
+  .pill {
+    border: 1px solid var(--line); background: rgba(15,20,28,0.82);
+    color: var(--text); border-radius: 999px; padding: 5px 10px;
+    font-size: 11px; font-weight: 700; letter-spacing: 0.4px;
+  }
+  #conn-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #f59e0b; margin-right: 5px; }
+  #conn-dot.ok { background: var(--green); }
+  #conn-dot.bad { background: var(--red); }
+
+  /* Player Badge (Top-Left) */
+  #player-badge {
+    position: fixed; top: 8px; left: 10px; z-index: 30;
+    display: flex; align-items: center; gap: 8px;
+    background: rgba(15,20,28,0.82); border: 1px solid var(--line);
+    border-radius: 999px; padding: 4px 12px 4px 6px; font-size: 12px; font-weight: 800;
+  }
+  #player-swatch { width: 14px; height: 14px; border-radius: 50%; background: var(--blue); border: 2px solid #fff; }
+
+  /* ===================== LOBBY OVERLAY ===================== */
+  #lobby-screen {
+    position: fixed; inset: 0; z-index: 20;
+    display: flex; flex-direction: column; padding: 44px 18px 14px;
+    background: linear-gradient(180deg, rgba(15,20,28,0.96), rgba(10,14,20,0.99));
+    gap: 10px;
+  }
+  #lobby-screen.hidden { display: none; }
+  .lobby-top {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .name-input {
+    background: #182230; color: var(--text); border: 1px solid var(--line);
+    border-radius: 10px; padding: 8px 12px; font-size: 14px; font-weight: 700;
+    width: 170px; touch-action: auto; user-select: text; -webkit-user-select: text;
+  }
+  #tank-grid {
+    flex: 1; display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px;
+    min-height: 0;
+  }
+  .tank-card {
+    border: 2px solid rgba(255,255,255,0.12); border-radius: 12px;
+    background: rgba(25,34,48,0.88); padding: 8px;
+    display: flex; flex-direction: column; justify-content: space-between;
+    cursor: pointer; transition: transform 0.08s ease, border-color 0.1s ease;
+  }
+  .tank-card.selected {
+    border-color: var(--yellow);
+    box-shadow: 0 0 0 2px rgba(250,204,21,0.35), 0 8px 18px rgba(0,0,0,0.35);
+    transform: translateY(-1px);
+  }
+  .tank-name { font-size: 14px; font-weight: 900; letter-spacing: 0.4px; }
+  .tank-role { font-size: 10px; color: var(--muted); font-weight: 700; text-transform: uppercase; }
+  .tank-swatch { height: 7px; border-radius: 99px; margin-bottom: 4px; }
+  .tank-meta { font-size: 10px; color: #c7d4e5; font-weight: 600; }
+  #ready-btn {
+    border: none; border-radius: 12px; padding: 12px 24px;
+    font-size: 15px; font-weight: 900; letter-spacing: 0.8px;
+    background: var(--green); color: #052010; min-width: 160px;
+  }
+  #ready-btn.is-ready { background: var(--yellow); color: #261b00; }
+
+  /* ===================== PLAY CONTROLLER ===================== */
+  #play-screen {
+    position: fixed; inset: 0; display: grid;
+    grid-template-columns: 34% 32% 34%;
+    padding: 40px 10px 12px; gap: 6px;
+  }
+  #play-screen.hidden { display: none; }
+
+  /* Left: Blue Movement Joystick */
+  .zone { position: relative; display: flex; align-items: center; justify-content: center; }
+  .joy-ring {
+    position: relative; width: min(30vh * 2.1, 220px); height: min(30vh * 2.1, 220px);
+    max-width: 225px; max-height: 225px;
+    border-radius: 50%; border: 6px solid var(--blue);
+    background: radial-gradient(circle, rgba(47,149,255,0.14), rgba(47,149,255,0.03) 70%);
+    box-shadow: 0 0 24px rgba(47,149,255,0.22) inset;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .joy-ring.red {
+    border-color: var(--red);
+    background: radial-gradient(circle, rgba(239,59,59,0.15), rgba(239,59,59,0.03) 70%);
+    box-shadow: 0 0 24px rgba(239,59,59,0.22) inset;
+    width: 196px; height: 196px;
+    margin-top: 44px; margin-right: 26px;
+  }
+  .joy-pad {
+    position: absolute; width: 48%; height: 48%; border-radius: 50%;
+    background: var(--blue); border: 3px solid rgba(255,255,255,0.55);
+    box-shadow: 0 8px 18px rgba(0,0,0,0.45);
+    display: flex; align-items: center; justify-content: center;
+    pointer-events: none; will-change: transform;
+  }
+  .joy-ring.red .joy-pad { background: var(--red); }
+
+  /* Super / Ultra Action Button (upper-right of attack stick) */
+  #super-btn {
+    position: absolute; top: 0px; right: 12px;
+    width: 92px; height: 92px; border-radius: 50%;
+    border: 5px solid var(--yellow);
+    background: rgba(250,204,21,0.14);
+    display: flex; align-items: center; justify-content: center;
+    flex-direction: column;
+    box-shadow: 0 0 18px rgba(250,204,21,0.25);
+    transition: border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+  }
+  #super-btn .inner {
+    width: 48px; height: 48px; border-radius: 50%;
+    background: var(--yellow); border: 2px solid #fff;
+    display: flex; align-items: center; justify-content: center;
+    color: #1f1700; font-size: 10px; font-weight: 900;
+  }
+  #super-btn.cooling { opacity: 0.48; filter: grayscale(0.35); }
+  #super-btn.ultra {
+    border-color: var(--purple);
+    background: rgba(168,85,247,0.24);
+    box-shadow: 0 0 26px rgba(168,85,247,0.75);
+    animation: pulse-ultra 0.85s ease-in-out infinite;
+  }
+  #super-btn.ultra .inner { background: var(--purple); color: #fff; }
+  @keyframes pulse-ultra {
+    0%,100%{ transform: scale(1); } 50%{ transform: scale(1.08); }
+  }
+
+  /* Center Column: HP -> Super/Ultra Status -> Fire Mode -> Ammo Toggle */
+  #center-col {
+    display: flex; flex-direction: column; align-items: stretch;
+    justify-content: space-between; gap: 8px; padding: 2px 4px;
+  }
+  #hp-wrap { display: flex; flex-direction: column; gap: 3px; }
+  .lbl-row { display: flex; justify-content: space-between; font-size: 10px; font-weight: 800; color: var(--muted); letter-spacing: 0.6px; }
+  #hp-bar {
+    height: 30px; border: 3px solid var(--red); border-radius: 9px;
+    background: #140808; display: flex; overflow: hidden; padding: 2px; gap: 3px;
+  }
+  .hp-pip {
+    flex: 1; background: #ef4444; border-radius: 4px; transition: opacity 0.12s ease;
+  }
+  .hp-pip.empty { opacity: 0.14; }
+
+  #status-box {
+    border: 2px solid var(--line); border-radius: 16px;
+    background: var(--panel); padding: 10px 12px;
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+  }
+  .stat-cell { display: flex; flex-direction: column; gap: 2px; }
+  .stat-title { font-size: 10px; font-weight: 800; color: var(--muted); letter-spacing: 0.5px; text-transform: uppercase; }
+  .stat-val { font-size: 18px; font-weight: 900; color: var(--yellow); }
+  .stat-val.ready { color: var(--green); }
+  .stat-val.ultra { color: var(--purple); }
+  .charge-track { height: 6px; border-radius: 99px; background: rgba(255,255,255,0.12); overflow: hidden; margin-top: 2px; }
+  .charge-fill { height: 100%; background: var(--yellow); width: 100%; transition: width 0.08s linear; }
+  .charge-fill.ultra { background: var(--purple); }
+
+  /* Vertical Control Stack: Fire Mode (top) + Ammo Toggle (bottom) */
+  #toggle-stack { display: flex; flex-direction: column; gap: 8px; }
+  .big-btn {
+    border: 2px solid rgba(255,255,255,0.22); border-radius: 13px;
+    background: #1d2738; color: var(--text);
+    padding: 13px 10px; font-size: 13px; font-weight: 900;
+    letter-spacing: 0.5px; text-transform: uppercase;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .big-btn .tag { font-size: 11px; padding: 3px 8px; border-radius: 999px; background: rgba(255,255,255,0.12); }
+  #fire-mode-btn.auto { border-color: var(--red); background: rgba(239,59,59,0.20); }
+  #ammo-btn.special { border-color: var(--yellow); background: rgba(250,204,21,0.20); }
+
+  /* Host mode pills inside lobby + phase overlays (Phase 3) */
+  #host-bar {
+    display: none; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px 10px; border-radius: 10px;
+    background: rgba(250,204,21,0.10); border: 1px solid rgba(250,204,21,0.38);
+  }
+  #host-bar.show { display: flex; }
+  .host-pills { display: flex; gap: 6px; }
+  .hpill {
+    border: 1px solid rgba(255,255,255,0.22); background: #182230; color: #dbe4f0;
+    border-radius: 999px; padding: 5px 11px; font-size: 11px; font-weight: 800;
+  }
+  .hpill.active { background: var(--yellow); color: #1b1400; border-color: var(--yellow); }
+  #host-start-btn {
+    border: none; border-radius: 8px; padding: 6px 14px;
+    background: var(--green); color: #052010; font-size: 12px; font-weight: 900;
+  }
+  #dead-overlay, #match-over-overlay, #countdown-overlay {
+    display: none; position: fixed; inset: 0; z-index: 45;
+    background: rgba(6, 9, 14, 0.80); align-items: center; justify-content: center;
+    flex-direction: column; gap: 12px; text-align: center; padding: 20px;
+  }
+  #dead-overlay.show, #match-over-overlay.show, #countdown-overlay.show { display: flex; }
+  .ov-title { font-size: 32px; font-weight: 900; letter-spacing: 1px; color: var(--yellow); }
+  .ov-sub { font-size: 15px; font-weight: 700; color: #cbd5e1; }
+  .ov-btns { display: flex; gap: 12px; margin-top: 8px; }
+  .ov-btn {
+    border: none; border-radius: 12px; padding: 14px 26px;
+    font-size: 16px; font-weight: 900; letter-spacing: 0.6px;
+  }
+  .ov-btn.primary { background: var(--green); color: #052010; }
+  .ov-btn.secondary { background: #263347; color: #fff; border: 2px solid rgba(255,255,255,0.22); }
+
+  /* SIMPLE beginner mode layout & PRO ability drag-aim pad */
+  #ctrl-mode-btn {
+    border-color: rgba(56,189,248,0.55); color: #38bdf8; cursor: pointer;
+  }
+  #ctrl-mode-btn.simple {
+    background: rgba(34,197,94,0.22); border-color: var(--green); color: #86efac;
+  }
+  /* Separate hold-drag PRO Super & Ultra aim pads with radial cooldown & cancel ring */
+  .ab-pad {
+    position: absolute; width: 82px; height: 82px; border-radius: 50%;
+    border: 4px solid var(--yellow);
+    background: conic-gradient(var(--yellow) calc(var(--pct, 100) * 1%), rgba(255,255,255,0.10) 0%);
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 0 18px rgba(250,204,21,0.22);
+    padding: 0; touch-action: none;
+    transition: transform 0.1s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+  }
+  #super-btn { top: 0px; right: 6px; }
+  #ultra-btn {
+    top: 2px; right: 98px;
+    border-color: rgba(168,85,247,0.68);
+    background: conic-gradient(var(--purple) calc(var(--pct, 0) * 1%), rgba(255,255,255,0.08) 0%);
+    box-shadow: none;
+  }
+  .ab-pad .inner {
+    width: 62px; height: 62px; border-radius: 50%;
+    background: rgba(14, 19, 28, 0.94); border: 2px solid rgba(255,255,255,0.28);
+    display: flex; align-items: center; justify-content: center; flex-direction: column;
+    color: #fff; font-size: 10px; font-weight: 900; line-height: 1.08;
+    text-align: center; pointer-events: none; position: relative; z-index: 2;
+  }
+  .ab-pad .thumb-dot {
+    position: absolute; width: 22px; height: 22px; border-radius: 50%;
+    background: #fff; border: 2px solid #000; opacity: 0; pointer-events: none;
+    z-index: 4; will-change: transform;
+  }
+  .ab-pad.dragging .thumb-dot { opacity: 0.92; }
+  .ab-pad.ready { animation: pulse-ultra 1.0s ease-in-out infinite; }
+  .ab-pad.cooling { opacity: 0.62; }
+  #ultra-btn.ready {
+    border-color: var(--purple);
+    box-shadow: 0 0 26px rgba(168,85,247,0.88);
+  }
+  #ultra-btn.ready .inner { background: rgba(88, 28, 135, 0.96); }
+  .ab-pad.dragging { transform: scale(1.12); box-shadow: 0 0 32px rgba(250,204,21,0.72); }
+  .ab-pad.dragging.cancel { border-color: #94a3b8; box-shadow: none; opacity: 0.72; }
+  #cancel-chip {
+    display: none; position: absolute; top: 88px; right: 56px;
+    padding: 4px 12px; border-radius: 999px; font-size: 10px; font-weight: 900;
+    background: rgba(15,20,28,0.88); border: 2px solid rgba(255,255,255,0.28);
+    color: #cbd5e1; z-index: 12; pointer-events: none;
+  }
+  #cancel-chip.show { display: block; }
+  #cancel-chip.hot { background: #ef4444; border-color: #fff; color: #fff; }
+  body.simple-mode #super-btn,
+  body.simple-mode #ultra-btn,
+  body.simple-mode #cancel-chip { display: none !important; }
+  #simple-abilities {
+    display: none; flex-direction: column; align-items: center; justify-content: center;
+    gap: 16px; width: 100%; height: 100%; padding: 8px;
+  }
+  .simple-ab-btn {
+    width: 100%; max-width: 240px; height: 42%; min-height: 82px;
+    border-radius: 22px; border: 4px solid var(--yellow);
+    background: rgba(250,204,21,0.22); color: #fff;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    font-size: 22px; font-weight: 900; letter-spacing: 0.8px;
+  }
+  .simple-ab-btn .sub { font-size: 12px; font-weight: 800; opacity: 0.9; }
+  .simple-ab-btn.ready { animation: pulse-ultra 0.9s ease-in-out infinite; background: rgba(250,204,21,0.34); }
+  .simple-ab-btn.cooling { opacity: 0.45; }
+  .simple-ab-btn.ultra { border-color: var(--purple); background: rgba(168,85,247,0.18); }
+  .simple-ab-btn.ultra.ready { background: rgba(168,85,247,0.40); box-shadow: 0 0 28px rgba(168,85,247,0.75); }
+  body.simple-mode #aim-ring,
+  body.simple-mode #super-btn,
+  body.simple-mode #fire-mode-btn,
+  body.simple-mode #ammo-btn { display: none; }
+  body.simple-mode #simple-abilities { display: flex; }
+
+  /* In-Match Zombies Shop & Placement Bar */
+  #shop-open-btn {
+    display: none; border-color: var(--green); background: rgba(34,197,94,0.22);
+    color: #86efac; font-weight: 900;
+  }
+  #shop-open-btn.show { display: inline-flex; }
+  #shop-open-btn.buy { animation: pulse-ultra 0.85s ease-in-out infinite; background: rgba(250,204,21,0.32); border-color: var(--yellow); color: #fef08a; }
+  #shop-modal {
+    display: none; position: fixed; inset: 0; z-index: 55;
+    background: rgba(8, 12, 18, 0.94); padding: 14px 18px;
+    flex-direction: column; gap: 10px; border: 3px solid var(--green);
+  }
+  #shop-modal.open { display: flex; }
+  .shop-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; flex: 1; }
+  .shop-card {
+    border: 2px solid rgba(255,255,255,0.2); border-radius: 14px;
+    background: #172130; color: #fff; padding: 12px;
+    display: flex; flex-direction: column; justify-content: space-between; text-align: left;
+  }
+  .shop-card .sc-title { font-size: 15px; font-weight: 900; }
+  .shop-card .sc-desc { font-size: 11px; color: #94a3b8; font-weight: 700; }
+  .shop-card .sc-cost { font-size: 18px; font-weight: 900; color: var(--green); }
+  #place-bar {
+    display: none; position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
+    z-index: 56; gap: 10px; align-items: center;
+    background: rgba(12, 18, 26, 0.94); border: 2px solid var(--green);
+    padding: 8px 14px; border-radius: 999px;
+  }
+  #place-bar.show { display: flex; }
+  .place-btn { border: none; border-radius: 999px; padding: 10px 22px; font-size: 14px; font-weight: 900; }
+  .place-btn.drop { background: var(--green); color: #052010; }
+  .place-btn.cancel { background: #334155; color: #fff; }
+
+  /* ===================== BURSTER AIR VOLLEY CLI RADAR MODAL ===================== */
+  #cli-modal {
+    display: none; position: fixed; inset: 0; z-index: 60;
+    background: rgba(2, 10, 4, 0.96); color: #39ff75;
+    font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+    padding: 14px 18px; flex-direction: row; gap: 16px;
+    border: 3px solid #22c55e;
+  }
+  #cli-modal.open { display: flex; }
+  #cli-left { flex: 1; display: flex; flex-direction: column; justify-content: space-between; min-width: 0; }
+  #cli-log { font-size: 13px; line-height: 1.5; white-space: pre-wrap; flex: 1; overflow: hidden; }
+  #cli-controls { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid rgba(57,255,117,0.3); padding-top: 10px; }
+  #cli-controls input[type="range"] { width: 100%; accent-color: #ef4444; }
+  #cli-cancel {
+    border: 1px solid rgba(57,255,117,0.45); background: transparent; color: #39ff75;
+    padding: 8px; border-radius: 8px; font-family: inherit; font-weight: 800;
+  }
+  #cli-right {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  }
+  #radar-canvas {
+    border: 2px solid #22c55e; border-radius: 8px; background: #041309;
+    box-shadow: 0 0 18px rgba(34,197,94,0.28);
+    max-height: 78dvh; aspect-ratio: 4 / 3;
+  }
+</style>
+</head>
+<body>
+
+<div id="rotate-prompt">
+  <div class="phone-ico">📱</div>
+  <h2 style="margin:0">Rotate to Landscape</h2>
+  <div style="color:var(--muted);font-size:14px">Turn your phone sideways to pilot your tank.</div>
+</div>
+
+<div id="player-badge">
+  <span id="player-swatch"></span>
+  <span id="player-label">CONNECTING…</span>
+</div>
+
+<div id="top-utils">
+  <button class="pill" id="shop-open-btn" type="button">SHOP $100</button>
+  <button class="pill" id="phone-sfx-btn" type="button">SFX ON</button>
+  <button class="pill" id="ctrl-mode-btn" type="button">PRO</button>
+  <span class="pill"><span id="conn-dot"></span><span id="conn-text">WS</span></span>
+  <button class="pill" id="fs-btn" type="button">FULLSCREEN</button>
+</div>
+
+<!-- LOBBY VIEW -->
+<div id="lobby-screen">
+  <div class="lobby-top">
+    <input id="name-input" class="name-input" type="text" maxlength="14" placeholder="Pilot name" />
+    <div style="font-size:12px;color:var(--muted);font-weight:700">PICK YOUR TANK</div>
+    <button id="ready-btn" type="button">READY UP</button>
+  </div>
+  <div id="host-bar">
+    <div class="host-pills">
+      <button type="button" class="hpill" data-mode="lts">LTS</button>
+      <button type="button" class="hpill" data-mode="dm">DM</button>
+      <button type="button" class="hpill" data-mode="koth">KOTH</button>
+      <button type="button" class="hpill" data-mode="zombies">ZOMBIES</button>
+    </div>
+    <button type="button" id="host-start-btn">START MATCH</button>
+  </div>
+  <div id="tank-grid"></div>
+</div>
+
+<!-- COMBAT CONTROLLER VIEW -->
+<div id="play-screen" class="hidden">
+  <!-- LEFT: Movement Joystick -->
+  <div class="zone" id="move-zone">
+    <div class="joy-ring" id="move-ring">
+      <div class="joy-pad" id="move-pad">
+        <!-- Tank Tread SVG Icon -->
+        <svg viewBox="0 0 64 40" width="54" height="34" fill="none">
+          <rect x="6" y="10" width="52" height="20" rx="10" stroke="#0b1f38" stroke-width="5" fill="rgba(255,255,255,0.22)"/>
+          <circle cx="17" cy="20" r="4" fill="#0b1f38"/>
+          <circle cx="27" cy="20" r="4" fill="#0b1f38"/>
+          <circle cx="37" cy="20" r="4" fill="#0b1f38"/>
+          <circle cx="47" cy="20" r="4" fill="#0b1f38"/>
+        </svg>
+      </div>
+    </div>
+  </div>
+
+  <!-- CENTER: HP Bar, Status Panel, Vertical Toggle Stack -->
+  <div id="center-col">
+    <div id="hp-wrap">
+      <div class="lbl-row"><span>HEALTH</span><span id="hp-text">4 / 4</span></div>
+      <div id="hp-bar"></div>
+    </div>
+
+    <div id="status-box">
+      <div class="stat-cell">
+        <span class="stat-title">SUPER</span>
+        <span class="stat-val ready" id="super-val">READY</span>
+        <div class="charge-track"><div class="charge-fill" id="super-fill"></div></div>
+      </div>
+      <div class="stat-cell">
+        <span class="stat-title">ULTRA</span>
+        <span class="stat-val" id="ultra-val">3 left</span>
+        <div class="charge-track"><div class="charge-fill ultra" id="ultra-fill" style="width:0%"></div></div>
+      </div>
+    </div>
+
+    <div id="toggle-stack">
+      <button class="big-btn" id="fire-mode-btn" type="button">
+        <span>FIRE MODE</span>
+        <span class="tag" id="fire-mode-tag">RELEASE</span>
+      </button>
+      <button class="big-btn" id="ammo-btn" type="button">
+        <span id="ammo-label">STANDARD (∞)</span>
+        <span class="tag" id="ammo-tag">TAP</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- RIGHT: Aim Joystick + Separate Super & Ultra Aim Pads (PRO) OR Oversized Tap Buttons (SIMPLE) -->
+  <div class="zone" id="aim-zone">
+    <button id="ultra-btn" class="ab-pad" type="button" aria-label="Ultra">
+      <div class="inner" id="ultra-btn-inner">ULTRA</div>
+      <div class="thumb-dot" id="ultra-thumb"></div>
+    </button>
+    <button id="super-btn" class="ab-pad" type="button" aria-label="Super">
+      <div class="inner" id="super-btn-inner">SUPER</div>
+      <div class="thumb-dot" id="super-thumb"></div>
+    </button>
+    <div id="cancel-chip">CANCEL</div>
+    <div class="joy-ring red" id="aim-ring">
+      <div class="joy-pad" id="aim-pad">
+        <!-- Crosshair SVG Icon -->
+        <svg viewBox="0 0 48 48" width="40" height="40" fill="none">
+          <line x1="24" y1="6" x2="24" y2="17" stroke="#2c0505" stroke-width="4" stroke-linecap="round"/>
+          <line x1="24" y1="31" x2="24" y2="42" stroke="#2c0505" stroke-width="4" stroke-linecap="round"/>
+          <line x1="6" y1="24" x2="17" y2="24" stroke="#2c0505" stroke-width="4" stroke-linecap="round"/>
+          <line x1="31" y1="24" x2="42" y2="24" stroke="#2c0505" stroke-width="4" stroke-linecap="round"/>
+          <circle cx="24" cy="24" r="3" fill="#2c0505"/>
+        </svg>
+      </div>
+    </div>
+    <div id="simple-abilities">
+      <button type="button" class="simple-ab-btn ultra" id="simple-ultra-btn">
+        <span>ULTRA</span>
+        <span class="sub" id="simple-ultra-sub">0/1 KO</span>
+      </button>
+      <button type="button" class="simple-ab-btn" id="simple-super-btn">
+        <span>SUPER</span>
+        <span class="sub" id="simple-super-sub">READY</span>
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- COUNTDOWN / ELIMINATED / MATCH OVER OVERLAYS -->
+<div id="countdown-overlay">
+  <div class="ov-title" id="cd-num">3</div>
+  <div class="ov-sub">GET READY!</div>
+</div>
+
+<div id="dead-overlay">
+  <div class="ov-title" id="dead-title" style="color:#ef4444">ELIMINATED</div>
+  <div class="ov-sub" id="dead-sub">SPECTATING</div>
+</div>
+
+<div id="match-over-overlay">
+  <div class="ov-title" id="mo-title">MATCH OVER</div>
+  <div class="ov-sub" id="mo-sub">Waiting for host…</div>
+  <div class="ov-btns" id="mo-host-btns" style="display:none">
+    <button type="button" class="ov-btn primary" id="mo-rematch-btn">REMATCH</button>
+    <button type="button" class="ov-btn secondary" id="mo-lobby-btn">LOBBY</button>
+  </div>
+</div>
+
+<!-- ZOMBIES IN-MATCH SHOP MODAL + PLACEMENT BAR -->
+<div id="shop-modal">
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+    <div style="font-size:18px;font-weight:900;color:#86efac;cursor:pointer;" id="shop-hdr">SHOP · $100</div>
+    <div style="display:flex;gap:8px;">
+      <button type="button" class="pill" id="shop-skip-btn" style="display:none;background:var(--yellow);color:#1c1400;border:none;">SKIP PREP</button>
+      <button type="button" class="pill" id="shop-close-btn">CLOSE</button>
+    </div>
+  </div>
+  <div id="secret-code-row" style="display:none;align-items:center;gap:8px;padding:6px 10px;border-radius:10px;background:#0f1722;border:1px solid rgba(255,255,255,0.16);">
+    <input id="secret-code-input" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Enter code" style="flex:1;background:#182230;color:#fff;border:1px solid rgba(255,255,255,0.2);border-radius:8px;padding:6px 10px;font-size:13px;font-weight:800;letter-spacing:1px;touch-action:auto;user-select:text;-webkit-user-select:text;" />
+    <button type="button" class="pill" id="secret-code-go" style="background:var(--green);color:#052010;border:none;padding:7px 14px;">OK</button>
+  </div>
+  <div class="shop-grid">
+    <button type="button" class="shop-card" data-buy="sandbag">
+      <div><div class="sc-title">Sandbag Wall</div><div class="sc-desc">3-state destructible cover</div></div>
+      <div class="sc-cost">$50</div>
+    </button>
+    <button type="button" class="shop-card" data-buy="gatling">
+      <div><div class="sc-title">Gatling Turret</div><div class="sc-desc">500 rnds · 4 visual tiers</div></div>
+      <div class="sc-cost">$150</div>
+    </button>
+    <button type="button" class="shop-card" data-buy="flame">
+      <div><div class="sc-title">Flame Sentry</div><div class="sc-desc">Swarm burner + knockback</div></div>
+      <div class="sc-cost">$250</div>
+    </button>
+    <button type="button" class="shop-card" data-buy="laser">
+      <div><div class="sc-title">Laser Sentry</div><div class="sc-desc">Long-range Brute melter</div></div>
+      <div class="sc-cost">$350</div>
+    </button>
+  </div>
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px solid rgba(255,255,255,0.14);padding-top:8px;">
+    <div style="display:flex;flex-direction:column;gap:2px;min-width:0;">
+      <div style="font-size:11px;font-weight:900;color:#4ade80;letter-spacing:0.6px;">COMPANION MINI-TANK</div>
+      <div style="font-size:12px;font-weight:800;color:#e2e8f0;" id="comp-status-txt">None deployed — Buy M5 Stuart ($200)</div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;" id="comp-btn-row">
+      <button type="button" class="place-btn" id="comp-buy-btn" style="background:var(--green);color:#052010;">BUY M5 STUART ($200)</button>
+      <button type="button" class="place-btn" id="comp-up-btn" style="display:none;background:var(--blue);color:#fff;">UPGRADE</button>
+      <button type="button" class="place-btn" id="comp-t4a-btn" style="display:none;background:#0ea5e9;color:#fff;">T4A: ABRAMSX ($700)</button>
+      <button type="button" class="place-btn" id="comp-t4b-btn" style="display:none;background:var(--yellow);color:#1f1600;">T4B: ULT. BRADLEY ($700)</button>
+      <button type="button" class="place-btn" id="comp-repair-btn" style="display:none;background:#ef4444;color:#fff;">REPAIR ($100)</button>
+    </div>
+  </div>
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px solid rgba(255,255,255,0.14);padding-top:8px;">
+    <div style="font-size:12px;font-weight:800;color:#cbd5e1;" id="shop-turret-info">Walk near a turret to upgrade or refill.</div>
+    <div style="display:flex;gap:8px;">
+      <button type="button" class="place-btn" id="shop-refill-btn" style="background:var(--yellow);color:#1e1600;">REFILL +500 ($40)</button>
+      <button type="button" class="place-btn" id="shop-upgrade-btn" style="background:var(--purple);color:#fff;">UPGRADE</button>
+    </div>
+  </div>
+</div>
+
+<div id="place-bar">
+  <span style="font-size:12px;font-weight:900;color:#86efac;" id="place-lbl">AIM &amp; DROP</span>
+  <button type="button" class="place-btn drop" id="place-drop-btn">DROP HERE</button>
+  <button type="button" class="place-btn cancel" id="place-cancel-btn">CANCEL</button>
+</div>
+
+<!-- BURSTER AIR VOLLEY CLI TERMINAL + LIVE RADAR -->
+<div id="cli-modal">
+  <div id="cli-left">
+    <div id="cli-log"></div>
+    <div id="cli-controls">
+      <div style="font-size:11px;display:flex;justify-content:space-between;">
+        <span>SPREAD RADIUS</span><span id="cli-rad-lbl">4.5m</span>
+      </div>
+      <input id="cli-rad" type="range" min="2.4" max="7.2" step="0.3" value="4.5" />
+      <button id="cli-cancel" type="button">ABORT UPLINK</button>
+    </div>
+  </div>
+  <div id="cli-right">
+    <div style="font-size:11px;letter-spacing:1px;">TAP SECTOR TO FIRE AIR VOLLEY</div>
+    <canvas id="radar-canvas" width="320" height="240"></canvas>
+  </div>
+</div>
+
+<script>
+(() => {
+  const WS_PORT = 8081;
+  const host = location.hostname || '127.0.0.1';
+  const wsUrl = `ws://${host}:${WS_PORT}`;
+
+  const el = (id) => document.getElementById(id);
+  const lobbyScreen = el('lobby-screen');
+  const playScreen = el('play-screen');
+  const tankGrid = el('tank-grid');
+  const nameInput = el('name-input');
+  const readyBtn = el('ready-btn');
+  const fsBtn = el('fs-btn');
+  const connDot = el('conn-dot');
+  const connText = el('conn-text');
+  const playerSwatch = el('player-swatch');
+  const playerLabel = el('player-label');
+  const hpBar = el('hp-bar');
+  const hpText = el('hp-text');
+  const superVal = el('super-val');
+  const superFill = el('super-fill');
+  const ultraVal = el('ultra-val');
+  const ultraFill = el('ultra-fill');
+  const fireModeBtn = el('fire-mode-btn');
+  const fireModeTag = el('fire-mode-tag');
+  const ammoBtn = el('ammo-btn');
+  const ammoLabel = el('ammo-label');
+  const ammoTag = el('ammo-tag');
+  const superBtn = el('super-btn');
+  const superBtnInner = el('super-btn-inner');
+  const superThumb = el('super-thumb');
+  const ultraBtn = el('ultra-btn');
+  const ultraBtnInner = el('ultra-btn-inner');
+  const ultraThumb = el('ultra-thumb');
+  const cancelChip = el('cancel-chip');
+  const ctrlModeBtn = el('ctrl-mode-btn');
+  const phoneSfxBtn = el('phone-sfx-btn');
+  const shopOpenBtn = el('shop-open-btn');
+  const shopModal = el('shop-modal');
+  const shopHdr = el('shop-hdr');
+  const secretCodeRow = el('secret-code-row');
+  const secretCodeInput = el('secret-code-input');
+  const secretCodeGo = el('secret-code-go');
+  const shopSkipBtn = el('shop-skip-btn');
+  const shopCloseBtn = el('shop-close-btn');
+  const shopTurretInfo = el('shop-turret-info');
+  const shopRefillBtn = el('shop-refill-btn');
+  const shopUpgradeBtn = el('shop-upgrade-btn');
+  const compStatusTxt = el('comp-status-txt');
+  const compBuyBtn = el('comp-buy-btn');
+  const compUpBtn = el('comp-up-btn');
+  const compT4aBtn = el('comp-t4a-btn');
+  const compT4bBtn = el('comp-t4b-btn');
+  const compRepairBtn = el('comp-repair-btn');
+  const placeBar = el('place-bar');
+  const placeLbl = el('place-lbl');
+  const placeDropBtn = el('place-drop-btn');
+  const placeCancelBtn = el('place-cancel-btn');
+  let pendingPlaceItem = '';
+  const simpleSuperBtn = el('simple-super-btn');
+  const simpleSuperSub = el('simple-super-sub');
+  const simpleUltraBtn = el('simple-ultra-btn');
+  const simpleUltraSub = el('simple-ultra-sub');
+  const hostBar = el('host-bar');
+  const hostStartBtn = el('host-start-btn');
+  const cdOverlay = el('countdown-overlay');
+  const cdNum = el('cd-num');
+  const deadOverlay = el('dead-overlay');
+  const deadTitle = el('dead-title');
+  const deadSub = el('dead-sub');
+  const moOverlay = el('match-over-overlay');
+  const moTitle = el('mo-title');
+  const moSub = el('mo-sub');
+  const moHostBtns = el('mo-host-btns');
+  const moRematchBtn = el('mo-rematch-btn');
+  const moLobbyBtn = el('mo-lobby-btn');
+
+  let ws = null;
+  let token = localStorage.getItem('tank_token') || '';
+  let playerName = localStorage.getItem('tank_name') || '';
+  if (playerName) nameInput.value = playerName;
+  let selectedTank = 'cowboy';
+  let isReady = false;
+  let phase = 'lobby';
+  let roster = [];
+
+  // Input state sent at 30 Hz
+  let moveX = 0, moveY = 0;
+  let aimX = 0, aimY = 0;
+  let fireDown = false;
+  let pendingFireRelease = false;
+  let pendingSuper = false;
+  let fireMode = 'release'; // 'release' | 'auto'
+  let ammoMode = 'standard'; // 'standard' | 'special'
+  let simpleMode = (localStorage.getItem('tank_ctrl_mode') === 'simple');
+  let phoneSfxOn = (localStorage.getItem('tank_phone_sfx') !== 'off');
+  function applyPhoneSfxUI() {
+    phoneSfxBtn.textContent = phoneSfxOn ? 'SFX ON' : 'SFX OFF';
+    phoneSfxBtn.style.opacity = phoneSfxOn ? '1' : '0.55';
+  }
+  applyPhoneSfxUI();
+  let specialName = 'Special';
+  let specialCount = 0;
+  let prevUltraReady = false;
+  let curUltraReady = false;
+  let curSuperReady = true;
+  let prevHp = -1;
+  // PRO hold-drag ability aim state
+  let abilityAiming = false;
+  let abilityAimKind = 'super';
+  let abilityAimX = 0;
+  let abilityAimY = 0;
+  let abilityAimMag = 0;
+  let abilityCancel = false;
+  let abilityDraggedOut = false;
+  let pendingAbilityFire = false;
+  let pendingAbilityKind = 'super';
+  let pendingAbilitySmart = false;
+
+  function applyCtrlModeUI() {
+    document.body.classList.toggle('simple-mode', simpleMode);
+    ctrlModeBtn.textContent = simpleMode ? 'SIMPLE' : 'PRO';
+    ctrlModeBtn.classList.toggle('simple', simpleMode);
+  }
+  applyCtrlModeUI();
+
+  function vibrate(pattern) {
+    try { if (navigator.vibrate) navigator.vibrate(pattern); } catch (_) {}
+  }
+
+  function renderRoster() {
+    tankGrid.innerHTML = '';
+    roster.forEach((t) => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'tank-card' + (t.id === selectedTank ? ' selected' : '');
+      card.innerHTML = `
+        <div>
+          <div class="tank-swatch" style="background:${t.accent}"></div>
+          <div class="tank-name">${t.name}</div>
+          <div class="tank-role">${t.role} · ${t.max_hp} HP</div>
+        </div>
+        <div class="tank-meta">${t.special_ammo}</div>
+      `;
+      card.addEventListener('click', () => {
+        selectedTank = t.id;
+        vibrate(14);
+        renderRoster();
+        send({ type: 'select_tank', tank: t.id });
+      });
+      tankGrid.appendChild(card);
+    });
+  }
+
+  function renderHp(hp, maxHp) {
+    if (hpBar.children.length !== maxHp) {
+      hpBar.innerHTML = '';
+      for (let i = 0; i < maxHp; i++) {
+        const pip = document.createElement('div');
+        pip.className = 'hp-pip';
+        hpBar.appendChild(pip);
+      }
+    }
+    for (let i = 0; i < maxHp; i++) {
+      hpBar.children[i].classList.toggle('empty', i >= hp);
+    }
+    hpText.textContent = `${hp} / ${maxHp}`;
+  }
+
+  function applyState(s) {
+    if (s.name) playerLabel.textContent = `P${s.player_id} · ${s.name}`;
+    if (s.color) playerSwatch.style.background = s.color;
+    if (s.tank && s.tank !== selectedTank && phase === 'lobby') {
+      selectedTank = s.tank;
+      renderRoster();
+    }
+    phase = s.phase || phase;
+    const isHost = !!s.is_host;
+    lobbyScreen.classList.toggle('hidden', phase !== 'lobby');
+    playScreen.classList.toggle('hidden', phase === 'lobby');
+    hostBar.classList.toggle('show', phase === 'lobby' && isHost);
+    document.querySelectorAll('.hpill[data-mode]').forEach((b) => {
+      b.classList.toggle('active', b.getAttribute('data-mode') === (s.mode || 'lts'));
+    });
+
+    cdOverlay.classList.toggle('show', phase === 'countdown');
+    if (phase === 'countdown') {
+      const cdl = Number(s.countdown_left || 0);
+      cdNum.textContent = cdl > 0.45 ? String(Math.ceil(cdl - 0.4)) : 'GO!';
+    }
+
+    const alive = s.alive !== false;
+    const isZombies = (s.mode === 'zombies');
+    shopOpenBtn.classList.toggle('show', phase === 'playing' && isZombies);
+    if (isZombies) {
+      const scrap = Number(s.scrap ?? 0);
+      const buyPhase = !!s.zombie_buy_phase;
+      shopOpenBtn.classList.toggle('buy', buyPhase);
+      shopOpenBtn.textContent = buyPhase ? `BUY (${Math.ceil(Number(s.zombie_buy_timer || 0))}s) $${scrap}` : `SHOP $${scrap}`;
+      shopHdr.textContent = buyPhase ? `BUY PHASE (${Math.ceil(Number(s.zombie_buy_timer || 0))}s) · $${scrap}` : `WAVE ${Number(s.zombie_wave || 1)} · $${scrap}`;
+      shopSkipBtn.style.display = (buyPhase && isHost) ? 'inline-flex' : 'none';
+      const nt = s.near_turret;
+      if (nt) {
+        const upTxt = nt.upgrade_cost > 0 ? `UPGRADE T${nt.tier + 1} ($${nt.upgrade_cost})` : 'MAX T4';
+        const ammoTxt = nt.kind === 'gatling' ? ` · ${nt.ammo}/${nt.max_ammo} rnds` : '';
+        shopTurretInfo.textContent = `${String(nt.kind).toUpperCase()} T${nt.tier}${ammoTxt}`;
+        shopUpgradeBtn.textContent = upTxt;
+        shopUpgradeBtn.disabled = (nt.upgrade_cost < 0);
+        shopRefillBtn.style.display = (nt.kind === 'gatling') ? 'inline-flex' : 'none';
+      } else {
+        shopTurretInfo.textContent = 'Walk near a turret to upgrade / refill.';
+        shopUpgradeBtn.textContent = 'UPGRADE';
+        shopUpgradeBtn.disabled = true;
+        shopRefillBtn.style.display = 'inline-flex';
+      }
+      // Companion mini-tank shop state (T1 -> T2 -> T3 -> T4A/T4B branch or repair)
+      const cmp = s.companion;
+      compBuyBtn.style.display = 'none';
+      compUpBtn.style.display = 'none';
+      compT4aBtn.style.display = 'none';
+      compT4bBtn.style.display = 'none';
+      compRepairBtn.style.display = 'none';
+      if (!cmp) {
+        compStatusTxt.textContent = 'None deployed — Buy M5 Stuart ($200)';
+        compBuyBtn.style.display = 'inline-flex';
+        compBuyBtn.disabled = scrap < 200;
+      } else if (!cmp.alive) {
+        compStatusTxt.textContent = `${cmp.short} ${cmp.name} WRECKED — Auto-repair in ${Math.ceil(Number(cmp.repair_left || 0))}s`;
+        compRepairBtn.style.display = 'inline-flex';
+        compRepairBtn.disabled = scrap < 100;
+      } else if (cmp.upgrade_to === 'branch') {
+        compStatusTxt.textContent = `${cmp.short} ${cmp.name} (${cmp.hp}/${cmp.max_hp} HP) — Pick T4 Branch:`;
+        compT4aBtn.style.display = 'inline-flex';
+        compT4bBtn.style.display = 'inline-flex';
+        compT4aBtn.disabled = scrap < 700;
+        compT4bBtn.disabled = scrap < 700;
+      } else if (cmp.upgrade_to) {
+        const nextNames = { t2: 'M60 PATTON', t3: 'M1 ABRAMS' };
+        compStatusTxt.textContent = `${cmp.short} ${cmp.name} (${cmp.hp}/${cmp.max_hp} HP)`;
+        compUpBtn.textContent = `UPGRADE → ${nextNames[cmp.upgrade_to] || cmp.upgrade_to.toUpperCase()} ($${cmp.upgrade_cost})`;
+        compUpBtn.style.display = 'inline-flex';
+        compUpBtn.disabled = scrap < Number(cmp.upgrade_cost);
+      } else {
+        compStatusTxt.textContent = `★ MAX ${cmp.short} ${cmp.name} (${cmp.hp}/${cmp.max_hp} HP)`;
+      }
+    } else {
+      shopModal.classList.remove('open');
+      placeBar.classList.remove('show');
+    }
+    const respLeft = Number(s.respawn_left ?? 0);
+    const showDead = (phase === 'playing' && !alive);
+    deadOverlay.classList.toggle('show', showDead);
+    if (showDead) {
+      if (respLeft < 0) {
+        deadTitle.textContent = 'DEAD';
+        deadSub.textContent = 'SPECTATING ROUND';
+      } else {
+        deadTitle.textContent = 'RESPAWNING';
+        deadSub.textContent = `IN ${Math.max(1, Math.ceil(respLeft))}…`;
+      }
+    }
+
+    moOverlay.classList.toggle('show', phase === 'match_over');
+    if (phase === 'match_over') {
+      moTitle.textContent = s.match_winner_text ? `${s.match_winner_text} WINS!` : 'MATCH OVER';
+      moSub.textContent = isHost ? 'Tap below to keep the party rolling:' : 'Waiting for host…';
+      moHostBtns.style.display = isHost ? 'flex' : 'none';
+    }
+
+    isReady = !!s.ready;
+    readyBtn.textContent = isReady ? 'READY ✓' : 'READY UP';
+    readyBtn.classList.toggle('is-ready', isReady);
+
+    renderHp(s.hp ?? 4, s.max_hp ?? 4);
+    if (prevHp >= 0 && s.hp < prevHp) vibrate([40, 30, 60]);
+    prevHp = s.hp;
+
+    // Super radial cooldown readout
+    const cd = Number(s.super_cd_remaining ?? s.super_cd ?? 0);
+    const cdMax = Math.max(0.1, Number(s.super_cd_max ?? 10));
+    const charge = Math.max(0, Math.min(1, Number(s.super_charge ?? (1 - cd / cdMax))));
+    superFill.style.width = `${Math.round(charge * 100)}%`;
+    superBtn.style.setProperty('--pct', String(Math.round(charge * 100)));
+    const supReady = (cd <= 0.05);
+    curSuperReady = supReady;
+    if (supReady) {
+      superVal.textContent = 'READY';
+      superVal.className = 'stat-val ready';
+      superFill.style.background = 'var(--green)';
+    } else {
+      superVal.textContent = `${cd.toFixed(1)}s`;
+      superVal.className = 'stat-val';
+      superFill.style.background = 'var(--yellow)';
+    }
+
+    // 4-Tier Ultra fill + exact progress readout (Kills + Shell Hits)
+    const ultraReady = !!s.ultra_ready;
+    curUltraReady = ultraReady;
+    if (ultraReady && !prevUltraReady) vibrate([50, 40, 90]);
+    prevUltraReady = ultraReady;
+    const uK = Number(s.ultra_kills ?? 0);
+    const uH = Number(s.ultra_hits ?? 0);
+    const rK = Math.max(1, Number(s.ultra_req_kills ?? 1));
+    const rH = Math.max(0, Number(s.ultra_req_hits ?? 0));
+    let ultraText = 'READY';
+    let ultraPct = 100;
+    if (!ultraReady) {
+      ultraText = rH > 0 ? `${uK} KO • ${uH}/${rH} HIT` : `${uK}/${rK} KO`;
+      ultraVal.className = 'stat-val';
+      ultraPct = Math.round(Math.min(99, ((uK + uH) / Math.max(1, rK + rH)) * 100));
+    } else {
+      ultraVal.className = 'stat-val ultra';
+    }
+    ultraFill.style.width = `${ultraPct}%`;
+    ultraBtn.style.setProperty('--pct', String(ultraPct));
+    ultraVal.textContent = ultraText;
+
+    // Separate Super & Ultra aim pads (PRO) + SIMPLE tap buttons
+    superBtn.classList.toggle('ready', supReady);
+    superBtn.classList.toggle('cooling', !supReady);
+    ultraBtn.classList.toggle('ready', ultraReady);
+    ultraBtn.classList.toggle('cooling', !ultraReady);
+    if (!(abilityAiming && abilityAimKind === 'super')) {
+      superBtnInner.textContent = supReady ? 'SUPER' : `${cd.toFixed(1)}s`;
+    }
+    if (!(abilityAiming && abilityAimKind === 'ultra')) {
+      ultraBtnInner.textContent = ultraReady ? 'ULTRA' : (rH > 0 ? `${uK}KO\n${uH}/${rH}` : `${uK}/${rK}KO`);
+    }
+    simpleSuperSub.textContent = supReady ? (s.super_name || 'TAP TO FIRE') : `${cd.toFixed(1)}s`;
+    simpleSuperBtn.classList.toggle('ready', supReady);
+    simpleSuperBtn.classList.toggle('cooling', !supReady);
+    simpleUltraSub.textContent = ultraReady ? (s.ultra_name || 'READY!') : ultraText;
+    simpleUltraBtn.classList.toggle('ready', ultraReady);
+    simpleUltraBtn.classList.toggle('cooling', !ultraReady);
+
+    // Special ammo count
+    specialName = s.special_ammo_type || 'Special';
+    specialCount = Number(s.special_ammo_count ?? 0);
+    if (ammoMode === 'special' && specialCount <= 0) {
+      ammoMode = 'standard';
+    }
+    updateToggleLabels();
+
+    if (s.haptic_event) {
+      if (s.haptic_event === 'fire') vibrate(16);
+      else if (s.haptic_event === 'hit') vibrate([45, 25, 45]);
+      else if (s.haptic_event === 'break' || s.haptic_event === 'wall_break') vibrate(30);
+      else if (s.haptic_event === 'explosion') vibrate([30, 15, 50]);
+      else if (s.haptic_event === 'super') vibrate([35, 30, 75]);
+      else if (s.haptic_event === 'ultra') vibrate([60, 40, 60, 40, 120]);
+    }
+  }
+
+  // ===================== BURSTER AIR VOLLEY CLI RADAR LOGIC =====================
+  const cliModal = el('cli-modal');
+  const cliLog = el('cli-log');
+  const cliRad = el('cli-rad');
+  const cliRadLbl = el('cli-rad-lbl');
+  const cliCancel = el('cli-cancel');
+  const radarCanvas = el('radar-canvas');
+  const rctx = radarCanvas.getContext('2d');
+  let radarArenaW = 48, radarArenaD = 36;
+  let lastRadar = { players: [], cover: [] };
+  let cliTypingTimer = null;
+  let audioCtx = null;
+  function ensureAudio() {
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+    } catch (_) {}
+  }
+  function unlockAudioOnce() { ensureAudio(); }
+  window.addEventListener('touchstart', unlockAudioOnce, { passive: true, once: true });
+  window.addEventListener('mousedown', unlockAudioOnce, { once: true });
+
+  function beep(freq, dur, gain = 0.04, type = 'sine', endFreq = null) {
+    if (!phoneSfxOn) return;
+    try {
+      ensureAudio();
+      if (!audioCtx) return;
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      if (endFreq !== null) osc.frequency.exponentialRampToValueAtTime(Math.max(25, endFreq), now + dur);
+      g.gain.setValueAtTime(gain, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      osc.connect(g); g.connect(audioCtx.destination);
+      osc.start(now); osc.stop(now + dur + 0.01);
+    } catch (_) {}
+  }
+
+  function noiseBurst(dur, gain = 0.14) {
+    if (!phoneSfxOn) return;
+    try {
+      ensureAudio();
+      if (!audioCtx) return;
+      const n = Math.floor(audioCtx.sampleRate * dur);
+      const buf = audioCtx.createBuffer(1, n, audioCtx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < n; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 1.8);
+      const src = audioCtx.createBufferSource();
+      src.buffer = buf;
+      const g = audioCtx.createGain();
+      g.gain.value = gain;
+      src.connect(g); g.connect(audioCtx.destination);
+      src.start();
+    } catch (_) {}
+  }
+
+  function playPhoneSfx(name) {
+    if (!phoneSfxOn) return;
+    switch (name) {
+      case 'fire_standard': beep(180, 0.14, 0.16, 'triangle', 52); noiseBurst(0.11, 0.08); break;
+      case 'fire_ap': beep(880, 0.10, 0.12, 'sawtooth', 190); noiseBurst(0.08, 0.08); break;
+      case 'fire_shrapnel': beep(520, 0.08, 0.11, 'square', 120); setTimeout(() => beep(420, 0.08, 0.09, 'square', 100), 45); break;
+      case 'fire_thermite': noiseBurst(0.24, 0.12); beep(320, 0.16, 0.06, 'sawtooth', 160); break;
+      case 'fire_breacher': beep(135, 0.28, 0.22, 'triangle', 34); noiseBurst(0.18, 0.14); break;
+      case 'fire_ricochet': beep(1240, 0.16, 0.10, 'sine', 1780); break;
+      case 'revolver_fan': beep(620, 0.09, 0.14, 'sawtooth', 140); noiseBurst(0.07, 0.10); break;
+      case 'flamethrower_roar': noiseBurst(0.28, 0.13); break;
+      case 'sawblade_whirr': beep(420, 0.20, 0.10, 'sawtooth', 880); break;
+      case 'acid_hose': noiseBurst(0.20, 0.10); beep(380, 0.16, 0.06, 'triangle', 220); break;
+      case 'swarm_launch': for (let i = 0; i < 3; i++) setTimeout(() => noiseBurst(0.09, 0.08), i * 55); break;
+      case 'ninja_blink': noiseBurst(0.16, 0.11); beep(740, 0.12, 0.05, 'sine', 1200); break;
+      case 'ninja_unsheathe': beep(1680, 0.22, 0.10, 'triangle', 2600); break;
+      case 'ninja_sheathe': beep(1568, 0.04, 0.12, 'sine'); setTimeout(() => beep(2093, 0.07, 0.12, 'sine'), 38); break;
+      default: beep(220, 0.12, 0.10, 'triangle', 90); break;
+    }
+  }
+
+  cliRad.addEventListener('input', () => {
+    cliRadLbl.textContent = `${Number(cliRad.value).toFixed(1)}m`;
+    drawRadar();
+  });
+
+  function openCliModal(aw, ad) {
+    radarArenaW = aw || 48; radarArenaD = ad || 36;
+    cliModal.classList.add('open');
+    cliLog.textContent = '';
+    const script = [
+      '> AUTHENTICATING...',
+      '> LOCKING UPLINK...',
+      '> CMD: Air Volley',
+      '> SELECT TARGET SECTOR'
+    ].join('\n');
+    let idx = 0;
+    if (cliTypingTimer) clearInterval(cliTypingTimer);
+    cliTypingTimer = setInterval(() => {
+      cliLog.textContent = script.slice(0, idx) + (idx < script.length ? '_' : '');
+      beep(1250 + (idx % 3) * 90, 0.025);
+      idx += 4;
+      if (idx > script.length) {
+        clearInterval(cliTypingTimer);
+        cliTypingTimer = null;
+        cliLog.textContent = script;
+      }
+    }, 24);
+    drawRadar();
+    vibrate([40, 30, 60]);
+  }
+
+  function drawRadar() {
+    const w = radarCanvas.width, h = radarCanvas.height;
+    rctx.fillStyle = '#041309';
+    rctx.fillRect(0, 0, w, h);
+    rctx.strokeStyle = 'rgba(57,255,117,0.18)';
+    rctx.lineWidth = 1;
+    for (let x = 0; x <= w; x += w / 8) { rctx.beginPath(); rctx.moveTo(x, 0); rctx.lineTo(x, h); rctx.stroke(); }
+    for (let y = 0; y <= h; y += h / 6) { rctx.beginPath(); rctx.moveTo(0, y); rctx.lineTo(w, y); rctx.stroke(); }
+
+    const toPx = (wx, wz) => [((wx / radarArenaW) + 0.5) * w, ((wz / radarArenaD) + 0.5) * h];
+    // Major cover footprints
+    rctx.fillStyle = 'rgba(57,255,117,0.22)';
+    for (const c of (lastRadar.cover || [])) {
+      const [px, py] = toPx(c.x, c.z);
+      const pw = Math.max(4, (c.w / radarArenaW) * w);
+      const pd = Math.max(4, (c.d / radarArenaD) * h);
+      rctx.fillRect(px - pw * 0.5, py - pd * 0.5, pw, pd);
+    }
+    // Live player dots
+    for (const p of (lastRadar.players || [])) {
+      const [px, py] = toPx(p.x, p.z);
+      rctx.fillStyle = p.color || '#ef4444';
+      rctx.beginPath(); rctx.arc(px, py, 6, 0, Math.PI * 2); rctx.fill();
+      rctx.strokeStyle = '#fff'; rctx.lineWidth = 1.5; rctx.stroke();
+    }
+  }
+
+  function confirmRadarTarget(clientX, clientY) {
+    const rect = radarCanvas.getBoundingClientRect();
+    const nx = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const ny = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+    const wx = (nx - 0.5) * radarArenaW;
+    const wz = (ny - 0.5) * radarArenaD;
+    const rad = Number(cliRad.value);
+    cliLog.textContent += `\n> TARGET LOCKED [${wx.toFixed(1)}, ${wz.toFixed(1)}] — INBOUND`;
+    beep(980, 0.07); setTimeout(() => beep(1320, 0.1), 70);
+    vibrate([60, 30, 90, 30, 120]);
+    send({ type: 'air_volley_target', x: Number(wx.toFixed(1)), z: Number(wz.toFixed(1)), radius: rad });
+    setTimeout(() => { cliModal.classList.remove('open'); }, 520);
+  }
+  radarCanvas.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    const t = e.changedTouches[0];
+    confirmRadarTarget(t.clientX, t.clientY);
+  }, { passive: false });
+  radarCanvas.addEventListener('mousedown', (e) => confirmRadarTarget(e.clientX, e.clientY));
+  cliCancel.addEventListener('click', () => {
+    cliModal.classList.remove('open');
+    send({ type: 'air_volley_cancel' });
+  });
+
+  function updateToggleLabels() {
+    fireModeBtn.classList.toggle('auto', fireMode === 'auto');
+    fireModeTag.textContent = fireMode === 'auto' ? 'AUTO-SHOOT' : 'RELEASE';
+    const isSpec = ammoMode === 'special';
+    ammoBtn.classList.toggle('special', isSpec);
+    ammoLabel.textContent = isSpec ? `${specialName.toUpperCase()}: ${specialCount}` : 'STANDARD (∞)';
+    ammoTag.textContent = isSpec ? `SPECIAL` : `${specialName}: ${specialCount}`;
+  }
+
+  function send(obj) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(obj));
+    }
+  }
+
+  function connect() {
+    connDot.className = '';
+    connText.textContent = '…';
+    ws = new WebSocket(wsUrl);
+    ws.onopen = () => {
+      connDot.className = 'ok';
+      connText.textContent = 'LIVE';
+      send({ type: 'join', token, name: nameInput.value.trim(), tank: selectedTank });
+    };
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'welcome') {
+          token = msg.token;
+          localStorage.setItem('tank_token', token);
+          if (Array.isArray(msg.roster)) { roster = msg.roster; renderRoster(); }
+          playerLabel.textContent = `P${msg.player_id} · ${msg.name}`;
+          playerSwatch.style.background = msg.color;
+          selectedTank = msg.tank;
+          renderRoster();
+        } else if (msg.type === 'state') {
+          applyState(msg);
+        } else if (msg.type === 'sfx') {
+          playPhoneSfx(msg.name);
+        } else if (msg.type === 'open_air_volley') {
+          openCliModal(msg.arena_w, msg.arena_d);
+        } else if (msg.type === 'radar_snapshot') {
+          lastRadar = msg;
+          drawRadar();
+        } else if (msg.type === 'code_result') {
+          if (msg.ok) {
+            secretCodeInput.value = '';
+            secretCodeRow.style.display = 'none';
+            beep(523, 0.08, 0.14); setTimeout(() => beep(659, 0.08, 0.14), 70); setTimeout(() => beep(1046, 0.16, 0.18), 140);
+            vibrate([50, 30, 80, 30, 120]);
+            const prevColor = shopHdr.style.color;
+            shopHdr.textContent = `+$${Number(msg.bonus || 99999).toLocaleString()}!`;
+            shopHdr.style.color = '#facc15';
+            setTimeout(() => { shopHdr.style.color = prevColor || '#86efac'; }, 1200);
+          } else {
+            secretCodeInput.value = '';
+            secretCodeInput.style.borderColor = '#ef4444';
+            beep(180, 0.14, 0.10, 'sawtooth', 90);
+            vibrate([30, 20, 30]);
+            setTimeout(() => { secretCodeInput.style.borderColor = 'rgba(255,255,255,0.2)'; }, 500);
+          }
+        } else if (msg.type === 'error') {
+          playerLabel.textContent = msg.message;
+        }
+      } catch (_) {}
+    };
+    ws.onclose = () => {
+      connDot.className = 'bad';
+      connText.textContent = 'RETRY';
+      setTimeout(connect, 1400);
+    };
+    ws.onerror = () => { try { ws.close(); } catch (_) {} };
+  }
+
+  // UI Listeners
+  nameInput.addEventListener('change', () => {
+    playerName = nameInput.value.trim();
+    localStorage.setItem('tank_name', playerName);
+    send({ type: 'join', token, name: playerName, tank: selectedTank });
+  });
+  readyBtn.addEventListener('click', () => {
+    vibrate(20);
+    send({ type: 'ready', ready: !isReady });
+  });
+  document.querySelectorAll('.hpill[data-mode]').forEach((b) => {
+    b.addEventListener('click', () => {
+      vibrate(14);
+      send({ type: 'set_mode', mode: b.getAttribute('data-mode') });
+    });
+  });
+  hostStartBtn.addEventListener('click', () => {
+    vibrate(30);
+    send({ type: 'start_match' });
+  });
+  moRematchBtn.addEventListener('click', () => {
+    vibrate(30);
+    send({ type: 'rematch' });
+  });
+  moLobbyBtn.addEventListener('click', () => {
+    vibrate(20);
+    send({ type: 'back_to_lobby' });
+  });
+  fsBtn.addEventListener('click', () => {
+    const docEl = document.documentElement;
+    if (!document.fullscreenElement) {
+      (docEl.requestFullscreen || docEl.webkitRequestFullscreen)?.call(docEl);
+      try { screen.orientation?.lock?.('landscape'); } catch (_) {}
+    } else {
+      document.exitFullscreen?.();
+    }
+  });
+
+  phoneSfxBtn.addEventListener('click', () => {
+    phoneSfxOn = !phoneSfxOn;
+    localStorage.setItem('tank_phone_sfx', phoneSfxOn ? 'on' : 'off');
+    applyPhoneSfxUI();
+    if (phoneSfxOn) beep(660, 0.08, 0.08);
+    vibrate(14);
+  });
+  shopOpenBtn.addEventListener('click', () => {
+    shopModal.classList.add('open');
+    vibrate(16);
+  });
+  shopCloseBtn.addEventListener('click', () => {
+    secretCodeRow.style.display = 'none';
+    shopModal.classList.remove('open');
+  });
+  shopHdr.addEventListener('click', () => {
+    const show = secretCodeRow.style.display === 'none';
+    secretCodeRow.style.display = show ? 'flex' : 'none';
+    if (show) { secretCodeInput.value = ''; setTimeout(() => secretCodeInput.focus(), 40); }
+  });
+  function submitSecretCode() {
+    const val = secretCodeInput.value;
+    if (!val) return;
+    send({ type: 'shop_code', code: val });
+  }
+  secretCodeGo.addEventListener('click', submitSecretCode);
+  secretCodeInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); submitSecretCode(); }
+  });
+  shopSkipBtn.addEventListener('click', () => {
+    send({ type: 'shop_skip_buy' });
+    shopModal.classList.remove('open');
+    vibrate(24);
+  });
+  document.querySelectorAll('.shop-card[data-buy]').forEach((card) => {
+    card.addEventListener('click', () => {
+      pendingPlaceItem = card.getAttribute('data-buy') || '';
+      shopModal.classList.remove('open');
+      placeLbl.textContent = `PLACE ${pendingPlaceItem.toUpperCase()}`;
+      placeBar.classList.add('show');
+      send({ type: 'shop_preview', item: pendingPlaceItem });
+      vibrate(20);
+    });
+  });
+  placeDropBtn.addEventListener('click', () => {
+    if (!pendingPlaceItem) return;
+    send({ type: 'shop_place', item: pendingPlaceItem });
+    pendingPlaceItem = '';
+    placeBar.classList.remove('show');
+    vibrate(32);
+  });
+  placeCancelBtn.addEventListener('click', () => {
+    pendingPlaceItem = '';
+    placeBar.classList.remove('show');
+    send({ type: 'shop_cancel' });
+  });
+  shopUpgradeBtn.addEventListener('click', () => {
+    send({ type: 'shop_upgrade' });
+    vibrate(26);
+  });
+  shopRefillBtn.addEventListener('click', () => {
+    send({ type: 'shop_refill' });
+    vibrate(22);
+  });
+  compBuyBtn.addEventListener('click', () => {
+    send({ type: 'comp_buy' });
+    vibrate(28);
+  });
+  compUpBtn.addEventListener('click', () => {
+    send({ type: 'comp_upgrade' });
+    vibrate(32);
+  });
+  compT4aBtn.addEventListener('click', () => {
+    send({ type: 'comp_upgrade', branch: 't4a' });
+    vibrate([40, 20, 60]);
+  });
+  compT4bBtn.addEventListener('click', () => {
+    send({ type: 'comp_upgrade', branch: 't4b' });
+    vibrate([40, 20, 60]);
+  });
+  compRepairBtn.addEventListener('click', () => {
+    send({ type: 'comp_repair' });
+    vibrate(24);
+  });
+  ctrlModeBtn.addEventListener('click', () => {
+    simpleMode = !simpleMode;
+    localStorage.setItem('tank_ctrl_mode', simpleMode ? 'simple' : 'pro');
+    vibrate(18);
+    applyCtrlModeUI();
+  });
+  fireModeBtn.addEventListener('click', () => {
+    fireMode = fireMode === 'release' ? 'auto' : 'release';
+    vibrate(14);
+    updateToggleLabels();
+  });
+  ammoBtn.addEventListener('click', () => {
+    if (ammoMode === 'standard' && specialCount <= 0) { vibrate([15, 20, 15]); return; }
+    ammoMode = ammoMode === 'standard' ? 'special' : 'standard';
+    vibrate(14);
+    updateToggleLabels();
+  });
+
+  // SIMPLE Mode: single-tap oversized buttons fire with smart auto-aim!
+  simpleSuperBtn.addEventListener('click', () => {
+    pendingAbilityFire = true;
+    pendingAbilityKind = 'super';
+    pendingAbilitySmart = true;
+    vibrate(30);
+  });
+  simpleUltraBtn.addEventListener('click', () => {
+    if (!curUltraReady) { vibrate([15, 15, 15]); return; }
+    pendingAbilityFire = true;
+    pendingAbilityKind = 'ultra';
+    pendingAbilitySmart = true;
+    vibrate([45, 25, 65]);
+  });
+
+  // PRO Mode: bind BOTH Super & Ultra buttons as independent hold-drag aim pads w/ drag thumb + CANCEL chip!
+  function bindAbilityAimPad(btn, inner, thumb, kind) {
+    let abId = null, acx = 0, acy = 0, amaxR = 62;
+    function startAim(cx, cy, clientX, clientY) {
+      if (kind === 'ultra' && !curUltraReady) { vibrate([15, 15, 15]); return false; }
+      if (kind === 'super' && !curSuperReady) { vibrate([15, 15, 15]); return false; }
+      abilityAiming = true;
+      abilityAimKind = kind;
+      abilityDraggedOut = false;
+      abilityCancel = false;
+      acx = cx; acy = cy;
+      btn.classList.add('dragging');
+      cancelChip.classList.add('show');
+      updateAim(clientX, clientY);
+      vibrate(18);
+      return true;
+    }
+    function updateAim(clientX, clientY) {
+      const dx = clientX - acx, dy = clientY - acy;
+      const dist = Math.hypot(dx, dy);
+      const norm = Math.min(1, dist / amaxR);
+      if (norm > 0.36) abilityDraggedOut = true;
+      abilityAimMag = norm;
+      abilityAimX = dist > 2 ? (dx / dist) * norm : 0;
+      abilityAimY = dist > 2 ? (dy / dist) * norm : 0;
+      thumb.style.transform = `translate(${abilityAimX * 34}px, ${abilityAimY * 34}px)`;
+
+      // Check drag back to deadzone OR over CANCEL chip
+      const cr = cancelChip.getBoundingClientRect();
+      const overCancel = clientX >= cr.left - 8 && clientX <= cr.right + 8 && clientY >= cr.top - 8 && clientY <= cr.bottom + 8;
+      abilityCancel = overCancel || (abilityDraggedOut && norm < 0.28);
+      btn.classList.toggle('cancel', abilityCancel);
+      cancelChip.classList.toggle('hot', abilityCancel);
+      inner.textContent = abilityCancel ? 'CANCEL' : (kind === 'ultra' ? 'ULTRA' : 'AIM');
+    }
+    function finishAim() {
+      const cancelled = abilityCancel;
+      abilityAiming = false;
+      btn.classList.remove('dragging', 'cancel');
+      cancelChip.classList.remove('show', 'hot');
+      thumb.style.transform = 'translate(0px, 0px)';
+      inner.textContent = kind === 'ultra' ? 'ULTRA' : 'SUPER';
+      if (!cancelled) {
+        pendingAbilityFire = true;
+        pendingAbilityKind = kind;
+        pendingAbilitySmart = false;
+        vibrate(34);
+      }
+      abilityDraggedOut = false;
+      abilityCancel = false;
+    }
+    btn.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      if (abId !== null) return;
+      const t = e.changedTouches[0];
+      const r = btn.getBoundingClientRect();
+      if (startAim(r.left + r.width * 0.5, r.top + r.height * 0.5, t.clientX, t.clientY)) {
+        abId = t.identifier;
+      }
+    }, { passive: false });
+    window.addEventListener('touchmove', (e) => {
+      if (abId === null) return;
+      for (const t of e.changedTouches) {
+        if (t.identifier === abId) { e.preventDefault(); updateAim(t.clientX, t.clientY); break; }
+      }
+    }, { passive: false });
+    window.addEventListener('touchend', (e) => {
+      if (abId === null) return;
+      for (const t of e.changedTouches) {
+        if (t.identifier === abId) { abId = null; finishAim(); break; }
+      }
+    });
+    let mDown = false;
+    btn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      const r = btn.getBoundingClientRect();
+      if (startAim(r.left + r.width * 0.5, r.top + r.height * 0.5, e.clientX, e.clientY)) {
+        mDown = true;
+      }
+    });
+    window.addEventListener('mousemove', (e) => { if (mDown) updateAim(e.clientX, e.clientY); });
+    window.addEventListener('mouseup', () => { if (mDown) { mDown = false; finishAim(); } });
+  }
+  bindAbilityAimPad(superBtn, superBtnInner, superThumb, 'super');
+  bindAbilityAimPad(ultraBtn, ultraBtnInner, ultraThumb, 'ultra');
+
+  // Multi-touch virtual joystick helper
+  function bindJoystick(ring, pad, onUpdate, onRelease) {
+    let activeId = null;
+    let cx = 0, cy = 0, maxR = 68;
+
+    function updateFromClient(clientX, clientY) {
+      const dx = clientX - cx;
+      const dy = clientY - cy;
+      const dist = Math.hypot(dx, dy);
+      const clamped = Math.min(dist, maxR);
+      const nx = dist > 1 ? (dx / dist) * (clamped / maxR) : 0;
+      const ny = dist > 1 ? (dy / dist) * (clamped / maxR) : 0;
+      pad.style.transform = `translate(${nx * maxR * 0.68}px, ${ny * maxR * 0.68}px)`;
+      onUpdate(nx, ny);
+    }
+
+    ring.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      if (activeId !== null) return;
+      const t = e.changedTouches[0];
+      activeId = t.identifier;
+      const rect = ring.getBoundingClientRect();
+      cx = rect.left + rect.width * 0.5;
+      cy = rect.top + rect.height * 0.5;
+      maxR = rect.width * 0.42;
+      updateFromClient(t.clientX, t.clientY);
+    }, { passive: false });
+
+    window.addEventListener('touchmove', (e) => {
+      if (activeId === null) return;
+      for (const t of e.changedTouches) {
+        if (t.identifier === activeId) {
+          e.preventDefault();
+          updateFromClient(t.clientX, t.clientY);
+          break;
+        }
+      }
+    }, { passive: false });
+
+    function endTouch(e) {
+      if (activeId === null) return;
+      for (const t of e.changedTouches) {
+        if (t.identifier === activeId) {
+          activeId = null;
+          pad.style.transform = 'translate(0px, 0px)';
+          onRelease();
+          break;
+        }
+      }
+    }
+    window.addEventListener('touchend', endTouch);
+    window.addEventListener('touchcancel', endTouch);
+
+    // Desktop mouse fallback for multi-tab testing
+    let mouseDown = false;
+    ring.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      mouseDown = true;
+      const rect = ring.getBoundingClientRect();
+      cx = rect.left + rect.width * 0.5;
+      cy = rect.top + rect.height * 0.5;
+      maxR = rect.width * 0.42;
+      updateFromClient(e.clientX, e.clientY);
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!mouseDown) return;
+      updateFromClient(e.clientX, e.clientY);
+    });
+    window.addEventListener('mouseup', () => {
+      if (!mouseDown) return;
+      mouseDown = false;
+      pad.style.transform = 'translate(0px, 0px)';
+      onRelease();
+    });
+  }
+
+  bindJoystick(
+    el('move-ring'), el('move-pad'),
+    (nx, ny) => { moveX = nx; moveY = ny; },
+    () => { moveX = 0; moveY = 0; }
+  );
+
+  bindJoystick(
+    el('aim-ring'), el('aim-pad'),
+    (nx, ny) => {
+      aimX = nx; aimY = ny;
+      fireDown = Math.hypot(nx, ny) > 0.22;
+    },
+    () => {
+      if (fireDown && fireMode === 'release') {
+        pendingFireRelease = true;
+        vibrate(14);
+      }
+      fireDown = false;
+    }
+  );
+
+  // 30 Hz throttled input pump
+  setInterval(() => {
+    if (phase !== 'playing' || !ws || ws.readyState !== WebSocket.OPEN) return;
+    send({
+      type: 'input',
+      move_x: Number(moveX.toFixed(3)),
+      move_y: Number(moveY.toFixed(3)),
+      aim_x: Number(aimX.toFixed(3)),
+      aim_y: Number(aimY.toFixed(3)),
+      fire_down: fireDown,
+      fire_release: pendingFireRelease,
+      fire_mode: fireMode,
+      ammo_mode: ammoMode,
+      simple_mode: simpleMode,
+      super_pressed: pendingSuper,
+      ability_aiming: abilityAiming,
+      ability_type: abilityAimKind,
+      ability_aim_kind: abilityAimKind,
+      ability_aim_x: Number(abilityAimX.toFixed(3)),
+      ability_aim_y: Number(abilityAimY.toFixed(3)),
+      aim_mag: Number(abilityAimMag.toFixed(3)),
+      ability_cancel: abilityCancel,
+      ability_fire: pendingAbilityFire,
+      ability_fire_kind: pendingAbilityKind,
+      ability_smart_aim: pendingAbilitySmart,
+    });
+    pendingFireRelease = false;
+    pendingSuper = false;
+    pendingAbilityFire = false;
+    pendingAbilitySmart = false;
+  }, 33);
+
+  updateToggleLabels();
+  connect();
+})();
+</script>
+</body>
+</html>

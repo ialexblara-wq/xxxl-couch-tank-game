@@ -1,0 +1,24 @@
+# Godot 4 cache & local settings
+godot_project/.godot/
+godot_project/.import/
+godot_project/export_presets.cfg
+*.tmp
+*.log
+
+# Auto-extracted glTF sidecar textures (Godot re-extracts these from the embedded .glb files on import)
+godot_project/assets/**/*.png
+godot_project/assets/**/*.png.import
+godot_project/assets/**/*.glb.import
+
+# Local Blender source working directory & duplicate exports (~1 GB)
+/assets/
+
+# Temp verification UID leftovers
+godot_project/_verify_*.uid
+
+# OS / Editor clutter
+.DS_Store
+Thumbs.db
+*.blend1
+__pycache__/
+*.pyc

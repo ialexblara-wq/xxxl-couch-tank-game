@@ -1,0 +1,654 @@
+class_name LobbyUI
+extends CanvasLayer
+## Projector QR Lobby screen (Phase 3):
+## - Live scannable QR code + LAN URL
+## - Live spinning 3D SubViewport tank-select turntables per player (P1-P8) with underglow ring,
+##   pop/scale bounce on tank switch, and 1-line Super / Ultra badge
+## - Match Mode selector (LTS / Deathmatch / King of the Hill) + Round/Timer pill selector
+## - Master Volume slider & Mute toggle wired to AudioManager
+
+signal start_match_requested
+signal add_pc_player_requested
+signal add_ai_player_requested
+signal remove_ai_player_requested
+
+const TARGET_PREVIEW_WIDTH := 1.45
+
+var _qr_rect: TextureRect
+var _url_label: Label
+var _status_label: Label
+var _cards_grid: GridContainer
+var _hint_label: Label
+var _mode_pills_row: HBoxContainer
+var _map_pills_row: HBoxContainer
+var _opt_pills_row: HBoxContainer
+var _lighting_pills_row: HBoxContainer
+var _start_btn: Button
+var _mute_btn: Button
+var _split_sfx_btn: Button
+var _vol_slider: HSlider
+
+# player_id -> { "card": PanelContainer, "vp": SubViewport, "pivot": Node3D,
+#                "tank_holder": Node3D, "tank_id": String, "badge": Label,
+#                "tank_lbl": Label, "ability_lbl": Label, "rdy": Label }
+var _slot_cache: Dictionary = {}
+
+
+func _ready() -> void:
+	layer = 10
+	_build_ui()
+	GameManager.roster_changed.connect(_refresh_players)
+	GameManager.match_config_changed.connect(_refresh_mode_bar)
+	GraphicsSettings.tier_changed.connect(func(_t: int): _refresh_lighting_bar())
+	GraphicsSettings.split_sfx_changed.connect(func(_e: bool): _refresh_split_sfx_btn())
+	_refresh_qr()
+	_refresh_mode_bar()
+	_refresh_lighting_bar()
+	_refresh_split_sfx_btn()
+	_refresh_players()
+
+
+func _process(delta: float) -> void:
+	if not visible:
+		return
+	for pid in _slot_cache:
+		var slot: Dictionary = _slot_cache[pid]
+		var pivot: Node3D = slot.pivot
+		if pivot != null and is_instance_valid(pivot):
+			pivot.rotate_y(delta * 0.78)
+
+
+func set_lobby_active(active: bool) -> void:
+	visible = active
+	var mode_val := SubViewport.UPDATE_ALWAYS if active else SubViewport.UPDATE_DISABLED
+	for pid in _slot_cache:
+		var vp: SubViewport = _slot_cache[pid].vp
+		if vp != null and is_instance_valid(vp):
+			vp.render_target_update_mode = mode_val
+
+
+func _build_ui() -> void:
+	var bg := ColorRect.new()
+	bg.color = Color(0.05, 0.07, 0.10, 0.84)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+
+	var margin := MarginContainer.new()
+	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	for side in ["left", "right", "top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 36)
+	add_child(margin)
+
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 18)
+	margin.add_child(root)
+
+	# Header Row: Title + Master Volume & Mute
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 16)
+	root.add_child(hdr)
+
+	var title := Label.new()
+	title.text = "XXXL COUCH TANK ARENA"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_font_size_override("font_size", 46)
+	title.add_theme_color_override("font_color", Color("#facc15"))
+	hdr.add_child(title)
+
+	var audio_box := HBoxContainer.new()
+	audio_box.add_theme_constant_override("separation", 10)
+	hdr.add_child(audio_box)
+
+	_split_sfx_btn = _make_pill("PHONE FIRE SFX", GraphicsSettings.split_phone_sfx, Color("#22c55e"))
+	_split_sfx_btn.custom_minimum_size = Vector2(0, 38)
+	_split_sfx_btn.tooltip_text = "Play firing/casting sounds on each player's phone; keep hits & explosions on the big screen"
+	_split_sfx_btn.pressed.connect(func():
+		GraphicsSettings.set_split_phone_sfx(not GraphicsSettings.split_phone_sfx)
+		_refresh_split_sfx_btn()
+	)
+	audio_box.add_child(_split_sfx_btn)
+
+	_mute_btn = Button.new()
+	_mute_btn.text = "SFX ON"
+	_mute_btn.custom_minimum_size = Vector2(96, 40)
+	_mute_btn.pressed.connect(func():
+		AudioManager.set_muted(not AudioManager.muted)
+		_mute_btn.text = "MUTED" if AudioManager.muted else "SFX ON"
+	)
+	audio_box.add_child(_mute_btn)
+
+	_vol_slider = HSlider.new()
+	_vol_slider.min_value = 0.0
+	_vol_slider.max_value = 1.0
+	_vol_slider.step = 0.05
+	_vol_slider.value = AudioManager.master_volume
+	_vol_slider.custom_minimum_size = Vector2(140, 28)
+	_vol_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_vol_slider.value_changed.connect(func(v: float):
+		AudioManager.set_master_volume(v)
+		_mute_btn.text = "MUTED" if (AudioManager.muted or v <= 0.01) else "SFX ON"
+	)
+	audio_box.add_child(_vol_slider)
+
+	# 6-Tier Lighting Quality Selector Pill Bar (live in-place, persists to user://settings.cfg)
+	var gfx_bar := HBoxContainer.new()
+	gfx_bar.add_theme_constant_override("separation", 10)
+	root.add_child(gfx_bar)
+
+	var gfx_lbl := Label.new()
+	gfx_lbl.text = "Lighting:"
+	gfx_lbl.add_theme_font_size_override("font_size", 16)
+	gfx_lbl.add_theme_color_override("font_color", Color("#cbd5e1"))
+	gfx_bar.add_child(gfx_lbl)
+
+	_lighting_pills_row = HBoxContainer.new()
+	_lighting_pills_row.add_theme_constant_override("separation", 6)
+	gfx_bar.add_child(_lighting_pills_row)
+
+	var body := HBoxContainer.new()
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 28)
+	root.add_child(body)
+
+	# LEFT PANEL: Crisp Scannable QR Code + URL
+	var qr_panel := PanelContainer.new()
+	qr_panel.custom_minimum_size = Vector2(390, 0)
+	var pstyle := StyleBoxFlat.new()
+	pstyle.bg_color = Color(0.10, 0.13, 0.18, 0.94)
+	pstyle.border_color = Color("#facc15")
+	pstyle.set_border_width_all(3)
+	pstyle.set_corner_radius_all(18)
+	pstyle.set_content_margin_all(22)
+	qr_panel.add_theme_stylebox_override("panel", pstyle)
+	body.add_child(qr_panel)
+
+	var qr_vbox := VBoxContainer.new()
+	qr_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	qr_vbox.add_theme_constant_override("separation", 14)
+	qr_panel.add_child(qr_vbox)
+
+	var scan_hdr := Label.new()
+	scan_hdr.text = "SCAN TO JOIN ON PHONE"
+	scan_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	scan_hdr.add_theme_font_size_override("font_size", 22)
+	qr_vbox.add_child(scan_hdr)
+
+	var qr_frame := ColorRect.new()
+	qr_frame.color = Color.WHITE
+	qr_frame.custom_minimum_size = Vector2(300, 300)
+	qr_frame.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	qr_vbox.add_child(qr_frame)
+
+	_qr_rect = TextureRect.new()
+	_qr_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_qr_rect.expand_mode = TextureRect.EXPAND_FIT_WIDTH_PROPORTIONAL
+	_qr_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_qr_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	qr_frame.add_child(_qr_rect)
+
+	_url_label = Label.new()
+	_url_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_url_label.add_theme_font_size_override("font_size", 24)
+	_url_label.add_theme_color_override("font_color", Color("#38bdf8"))
+	qr_vbox.add_child(_url_label)
+
+	_status_label = Label.new()
+	_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_status_label.add_theme_font_size_override("font_size", 14)
+	_status_label.add_theme_color_override("font_color", Color("#94a3b8"))
+	qr_vbox.add_child(_status_label)
+
+	# RIGHT PANEL: 3D Turntable Grid + Match Mode Selector + Controls
+	var players_panel := PanelContainer.new()
+	players_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var rstyle := pstyle.duplicate() as StyleBoxFlat
+	rstyle.border_color = Color(1, 1, 1, 0.22)
+	players_panel.add_theme_stylebox_override("panel", rstyle)
+	body.add_child(players_panel)
+
+	var pv := VBoxContainer.new()
+	pv.add_theme_constant_override("separation", 12)
+	players_panel.add_child(pv)
+
+	var phdr := Label.new()
+	phdr.text = "LIVE 3D TANK HANGAR (P1–P8)"
+	phdr.add_theme_font_size_override("font_size", 20)
+	pv.add_child(phdr)
+
+	_hint_label = Label.new()
+	_hint_label.text = "Waiting for phones to scan the QR code…\n(Or click '+ TEST ON PC' to preview a spinning 3D turntable and play with WASD + Mouse!)"
+	_hint_label.add_theme_font_size_override("font_size", 19)
+	_hint_label.add_theme_color_override("font_color", Color("#94a3b8"))
+	pv.add_child(_hint_label)
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	pv.add_child(scroll)
+
+	_cards_grid = GridContainer.new()
+	_cards_grid.columns = 2
+	_cards_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cards_grid.add_theme_constant_override("h_separation", 14)
+	_cards_grid.add_theme_constant_override("v_separation", 14)
+	scroll.add_child(_cards_grid)
+
+	# Match Mode + Map + Option Pill Bar
+	var mode_bar := HBoxContainer.new()
+	mode_bar.add_theme_constant_override("separation", 12)
+	pv.add_child(mode_bar)
+
+	_mode_pills_row = HBoxContainer.new()
+	_mode_pills_row.add_theme_constant_override("separation", 6)
+	mode_bar.add_child(_mode_pills_row)
+
+	var map_sep := Label.new()
+	map_sep.text = "|"
+	map_sep.add_theme_color_override("font_color", Color(1, 1, 1, 0.25))
+	mode_bar.add_child(map_sep)
+
+	_map_pills_row = HBoxContainer.new()
+	_map_pills_row.add_theme_constant_override("separation", 6)
+	mode_bar.add_child(_map_pills_row)
+
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mode_bar.add_child(spacer)
+
+	_opt_pills_row = HBoxContainer.new()
+	_opt_pills_row.add_theme_constant_override("separation", 6)
+	mode_bar.add_child(_opt_pills_row)
+
+	# Bottom action bar
+	var btn_row := HBoxContainer.new()
+	btn_row.add_theme_constant_override("separation", 14)
+	pv.add_child(btn_row)
+
+	var add_pc := Button.new()
+	add_pc.text = "+ TEST ON PC (WASD)"
+	add_pc.custom_minimum_size = Vector2(220, 58)
+	add_pc.add_theme_font_size_override("font_size", 16)
+	add_pc.pressed.connect(func(): add_pc_player_requested.emit())
+	btn_row.add_child(add_pc)
+
+	var add_ai := Button.new()
+	add_ai.text = "+ AI FRIEND"
+	add_ai.custom_minimum_size = Vector2(150, 58)
+	add_ai.add_theme_font_size_override("font_size", 16)
+	var astyle := StyleBoxFlat.new()
+	astyle.bg_color = Color("#0284c7")
+	astyle.set_corner_radius_all(12)
+	add_ai.add_theme_stylebox_override("normal", astyle)
+	add_ai.pressed.connect(func(): add_ai_player_requested.emit())
+	btn_row.add_child(add_ai)
+
+	var rem_ai := Button.new()
+	rem_ai.text = "- AI"
+	rem_ai.custom_minimum_size = Vector2(72, 58)
+	rem_ai.add_theme_font_size_override("font_size", 16)
+	rem_ai.pressed.connect(func(): remove_ai_player_requested.emit())
+	btn_row.add_child(rem_ai)
+
+	_start_btn = Button.new()
+	_start_btn.text = "READY / START MATCH"
+	_start_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_start_btn.custom_minimum_size = Vector2(0, 58)
+	_start_btn.add_theme_font_size_override("font_size", 24)
+	var bstyle := StyleBoxFlat.new()
+	bstyle.bg_color = Color("#22c55e")
+	bstyle.set_corner_radius_all(12)
+	_start_btn.add_theme_stylebox_override("normal", bstyle)
+	_start_btn.add_theme_color_override("font_color", Color("#052010"))
+	_start_btn.pressed.connect(func(): start_match_requested.emit())
+	btn_row.add_child(_start_btn)
+
+
+func _make_pill(text: String, active: bool, active_col: Color) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(0, 38)
+	b.add_theme_font_size_override("font_size", 14)
+	var st := StyleBoxFlat.new()
+	st.bg_color = active_col if active else Color(0.16, 0.21, 0.29, 0.96)
+	st.border_color = active_col if active else Color(1, 1, 1, 0.16)
+	st.set_border_width_all(2)
+	st.set_corner_radius_all(99)
+	st.content_margin_left = 14
+	st.content_margin_right = 14
+	b.add_theme_stylebox_override("normal", st)
+	b.add_theme_color_override("font_color", Color("#0b1117") if active else Color("#dbe4f0"))
+	return b
+
+
+func _refresh_mode_bar() -> void:
+	if _mode_pills_row == null or _opt_pills_row == null:
+		return
+	for ch in _mode_pills_row.get_children():
+		ch.queue_free()
+	if _map_pills_row != null:
+		for ch in _map_pills_row.get_children():
+			ch.queue_free()
+	for ch in _opt_pills_row.get_children():
+		ch.queue_free()
+
+	var modes := [
+		["LAST TANK STANDING", GameManager.MatchMode.LAST_TANK_STANDING],
+		["DEATHMATCH", GameManager.MatchMode.DEATHMATCH],
+		["KING OF THE HILL", GameManager.MatchMode.KING_OF_THE_HILL],
+		["ZOMBIES", GameManager.MatchMode.ZOMBIES],
+	]
+	for item in modes:
+		var m_val: int = int(item[1])
+		var active := (GameManager.match_mode == m_val)
+		var btn := _make_pill(str(item[0]), active, Color("#facc15"))
+		btn.pressed.connect(func(): GameManager.set_match_mode(m_val))
+		_mode_pills_row.add_child(btn)
+
+	if _map_pills_row != null:
+		var maps := [
+			["INDUSTRIAL YARD", GameManager.MapId.INDUSTRIAL_YARD],
+			["SCORCHED BATTLEFIELD", GameManager.MapId.SCORCHED_BATTLEFIELD],
+		]
+		for mp in maps:
+			var map_val: int = int(mp[1])
+			var mb := _make_pill(str(mp[0]), GameManager.map_id == map_val, Color("#22c55e"))
+			mb.pressed.connect(func(): GameManager.set_map_id(map_val))
+			_map_pills_row.add_child(mb)
+
+	if GameManager.match_mode == GameManager.MatchMode.LAST_TANK_STANDING:
+		for pair in [["BO3", 2], ["BO5", 3]]:
+			var v: int = int(pair[1])
+			var b := _make_pill(str(pair[0]), GameManager.rounds_to_win == v, Color("#38bdf8"))
+			b.pressed.connect(func(): GameManager.set_mode_option(v))
+			_opt_pills_row.add_child(b)
+	elif GameManager.match_mode == GameManager.MatchMode.DEATHMATCH:
+		for pair in [["2:00", 120], ["3:00", 180], ["5:00", 300]]:
+			var v: int = int(pair[1])
+			var b := _make_pill(str(pair[0]), GameManager.dm_duration_sec == v, Color("#38bdf8"))
+			b.pressed.connect(func(): GameManager.set_mode_option(v))
+			_opt_pills_row.add_child(b)
+	else:
+		for pair in [["20 PTS", 20], ["30 PTS", 30], ["45 PTS", 45]]:
+			var v: int = int(pair[1])
+			var b := _make_pill(str(pair[0]), GameManager.koth_target_score == v, Color("#38bdf8"))
+			b.pressed.connect(func(): GameManager.set_mode_option(v))
+			_opt_pills_row.add_child(b)
+
+
+func _refresh_split_sfx_btn() -> void:
+	if _split_sfx_btn == null:
+		return
+	var on := GraphicsSettings.split_phone_sfx
+	_split_sfx_btn.text = "PHONE SFX: ON" if on else "PHONE SFX: OFF"
+	var st := _split_sfx_btn.get_theme_stylebox("normal") as StyleBoxFlat
+	if st != null:
+		st.bg_color = Color("#22c55e") if on else Color(0.16, 0.21, 0.29, 0.96)
+		st.border_color = Color("#22c55e") if on else Color(1, 1, 1, 0.16)
+	_split_sfx_btn.add_theme_color_override("font_color", Color("#052010") if on else Color("#dbe4f0"))
+
+
+func _refresh_lighting_bar() -> void:
+	if _lighting_pills_row == null:
+		return
+	for ch in _lighting_pills_row.get_children():
+		ch.queue_free()
+	for i in range(GraphicsSettings.TIER_LABELS.size()):
+		var lbl_txt: String = str(GraphicsSettings.TIER_LABELS[i])
+		var active: bool = (GraphicsSettings.current_tier == i)
+		var is_killer: bool = (i == GraphicsSettings.Tier.PC_KILLER)
+		var col := Color("#ef4444") if is_killer else Color("#38bdf8")
+		var btn_txt := (lbl_txt + " (!)") if is_killer else lbl_txt
+		var btn := _make_pill(btn_txt, active, col)
+		btn.custom_minimum_size = Vector2(0, 32)
+		btn.add_theme_font_size_override("font_size", 13)
+		if is_killer:
+			btn.tooltip_text = "Heavy GPU load (max shadows, SDFGI + VoxelGI, SSAO, SSIL, full SSR, volumetric fog)"
+		else:
+			btn.tooltip_text = "Switch lighting preset live (saves to user://settings.cfg)"
+		var tier_idx: int = i
+		btn.pressed.connect(func(): GraphicsSettings.set_tier(tier_idx))
+		_lighting_pills_row.add_child(btn)
+
+
+func _refresh_qr() -> void:
+	var url := NetworkManager.get_join_url()
+	_url_label.text = url
+	_qr_rect.texture = QrGenerator.make_texture(url, 10, 3)
+	_status_label.text = "HTTP :%d (%s)  ·  WS :%d (%s)  ·  10 Tanks Ready" % [
+		NetworkManager.HTTP_PORT, "ON" if NetworkManager.http_ok else "ERR",
+		NetworkManager.WS_PORT, "ON" if NetworkManager.ws_ok else "ERR",
+	]
+
+
+func _refresh_players() -> void:
+	if _cards_grid == null:
+		return
+	var ids := GameManager.players.keys()
+	ids.sort()
+	_hint_label.visible = ids.is_empty()
+
+	# Scale columns cleanly for 1-2 vs 3-4 vs 5-8 players
+	if ids.size() <= 2:
+		_cards_grid.columns = maxi(1, ids.size())
+	elif ids.size() <= 4:
+		_cards_grid.columns = 2
+	else:
+		_cards_grid.columns = 4
+
+	# Remove disconnected slots no longer in GameManager.players
+	var existing_ids := _slot_cache.keys()
+	for old_pid in existing_ids:
+		if not GameManager.players.has(old_pid):
+			var c: Control = _slot_cache[old_pid].card
+			if is_instance_valid(c):
+				c.queue_free()
+			_slot_cache.erase(old_pid)
+
+	for pid in ids:
+		var s: Dictionary = GameManager.players[pid]
+		var info := GameManager.get_tank_info(str(s.tank))
+		var slot: Dictionary
+		if _slot_cache.has(pid):
+			slot = _slot_cache[pid]
+		else:
+			slot = _create_turntable_card(int(pid), Color(str(s.color)))
+			_slot_cache[pid] = slot
+			_cards_grid.add_child(slot.card)
+
+		var badge_lbl: Label = slot.badge
+		badge_lbl.text = "P%d  %s" % [pid, str(s.name)]
+		badge_lbl.add_theme_color_override("font_color", Color(str(s.color)))
+
+		var rdy_lbl: Label = slot.rdy
+		rdy_lbl.text = "READY" if bool(s.ready) else "PICKING"
+		rdy_lbl.add_theme_color_override("font_color", Color("#22c55e") if bool(s.ready) else Color("#94a3b8"))
+
+		var tank_lbl: Label = slot.tank_lbl
+		tank_lbl.text = "%s (%s · %d HP)" % [str(info.name), str(info.role), int(info.max_hp)]
+
+		var ability_lbl: Label = slot.ability_lbl
+		ability_lbl.text = "Super: %s  |  Ultra: %s" % [str(info.super_name), str(info.ultra_name)]
+
+		if str(slot.tank_id) != str(info.id):
+			slot.tank_id = str(info.id)
+			_swap_turntable_tank(slot, str(info.glb))
+
+
+func _create_turntable_card(pid: int, col: Color) -> Dictionary:
+	var card := PanelContainer.new()
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(0.11, 0.14, 0.20, 0.96)
+	st.border_color = col
+	st.set_border_width_all(3)
+	st.set_corner_radius_all(14)
+	st.set_content_margin_all(10)
+	card.add_theme_stylebox_override("panel", st)
+
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	card.add_child(v)
+
+	# Header: P# Name + Ready pill
+	var top := HBoxContainer.new()
+	v.add_child(top)
+
+	var badge := Label.new()
+	badge.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	badge.add_theme_font_size_override("font_size", 18)
+	top.add_child(badge)
+
+	var rdy := Label.new()
+	rdy.add_theme_font_size_override("font_size", 14)
+	top.add_child(rdy)
+
+	# Live 3D SubViewport turntable
+	var svc := SubViewportContainer.new()
+	svc.stretch = true
+	svc.custom_minimum_size = Vector2(220, 170)
+	svc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(svc)
+
+	var vp := SubViewport.new()
+	vp.own_world_3d = true
+	vp.transparent_bg = true
+	vp.msaa_3d = Viewport.MSAA_2X
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if visible else SubViewport.UPDATE_DISABLED
+	svc.add_child(vp)
+
+	# Studio lighting matching 70/30 art style
+	var world_env := WorldEnvironment.new()
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.08, 0.10, 0.14, 0.0)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color("#b8cbe0")
+	env.ambient_light_energy = 0.72
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	world_env.environment = env
+	vp.add_child(world_env)
+
+	var key_light := DirectionalLight3D.new()
+	key_light.rotation_degrees = Vector3(-42.0, -35.0, 0.0)
+	key_light.light_color = Color("#fff5e2")
+	key_light.light_energy = 1.65
+	vp.add_child(key_light)
+
+	var rim_light := DirectionalLight3D.new()
+	rim_light.rotation_degrees = Vector3(-24.0, 145.0, 0.0)
+	rim_light.light_color = Color("#7ec4ff")
+	rim_light.light_energy = 0.90
+	vp.add_child(rim_light)
+
+	var cam := Camera3D.new()
+	cam.fov = 26.0
+	cam.look_at_from_position(Vector3(0.0, 2.35, 5.2), Vector3(0.0, 0.58, 0.0), Vector3.UP)
+	vp.add_child(cam)
+
+	var pivot := Node3D.new()
+	pivot.name = "TurntablePivot"
+	vp.add_child(pivot)
+
+	# Glowing colored player underglow ring underneath tank
+	var ring := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.98
+	tm.outer_radius = 1.16
+	tm.rings = 32
+	tm.ring_segments = 8
+	ring.mesh = tm
+	ring.position = Vector3(0.0, 0.03, 0.0)
+	ring.scale = Vector3(1.0, 0.25, 1.0)
+	var rmat := StandardMaterial3D.new()
+	rmat.albedo_color = col
+	rmat.emission_enabled = true
+	rmat.emission = col
+	rmat.emission_energy_multiplier = 2.6
+	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring.material_override = rmat
+	pivot.add_child(ring)
+
+	var tank_holder := Node3D.new()
+	tank_holder.name = "TankHolder"
+	pivot.add_child(tank_holder)
+
+	# Cycle controls row
+	var cyc := HBoxContainer.new()
+	cyc.add_theme_constant_override("separation", 6)
+	v.add_child(cyc)
+
+	var prev_b := Button.new()
+	prev_b.text = "◀"
+	prev_b.custom_minimum_size = Vector2(36, 32)
+	prev_b.pressed.connect(func(): GameManager.cycle_player_tank(pid, -1))
+	cyc.add_child(prev_b)
+
+	var tank_lbl := Label.new()
+	tank_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tank_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tank_lbl.add_theme_font_size_override("font_size", 16)
+	cyc.add_child(tank_lbl)
+
+	var next_b := Button.new()
+	next_b.text = "▶"
+	next_b.custom_minimum_size = Vector2(36, 32)
+	next_b.pressed.connect(func(): GameManager.cycle_player_tank(pid, 1))
+	cyc.add_child(next_b)
+
+	var ability_lbl := Label.new()
+	ability_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ability_lbl.add_theme_font_size_override("font_size", 12)
+	ability_lbl.add_theme_color_override("font_color", Color("#cbd5e1"))
+	v.add_child(ability_lbl)
+
+	return {
+		"card": card,
+		"vp": vp,
+		"pivot": pivot,
+		"tank_holder": tank_holder,
+		"tank_id": "",
+		"badge": badge,
+		"tank_lbl": tank_lbl,
+		"ability_lbl": ability_lbl,
+		"rdy": rdy,
+	}
+
+
+func _compute_aabb(node: Node, xform: Transform3D) -> AABB:
+	var res := AABB()
+	var first := true
+	if node is MeshInstance3D and (node as MeshInstance3D).mesh != null:
+		res = xform * (node as MeshInstance3D).mesh.get_aabb()
+		first = false
+	for ch in node.get_children():
+		var cx := xform
+		if ch is Node3D:
+			cx = xform * (ch as Node3D).transform
+		var ca := _compute_aabb(ch, cx)
+		if ca.size.length_squared() > 0.0:
+			res = ca if first else res.merge(ca)
+			first = false
+	return res
+
+
+func _swap_turntable_tank(slot: Dictionary, glb_path: String) -> void:
+	var holder: Node3D = slot.tank_holder
+	for ch in holder.get_children():
+		ch.queue_free()
+	if not ResourceLoader.exists(glb_path):
+		return
+	var sc := load(glb_path) as PackedScene
+	if sc == null:
+		return
+	var model := sc.instantiate() as Node3D
+	var bb := _compute_aabb(model, Transform3D.IDENTITY)
+	var sf := TARGET_PREVIEW_WIDTH / maxf(0.1, bb.size.x)
+	model.scale = Vector3.ONE * sf
+	model.position = Vector3(0.0, -bb.position.y * sf, 0.0)
+	holder.add_child(model)
+
+	# Quick pop/scale bounce animation when switching tanks
+	holder.scale = Vector3(0.65, 0.65, 0.65)
+	var tw := holder.create_tween()
+	tw.tween_property(holder, "scale", Vector3(1.10, 1.10, 1.10), 0.12).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(holder, "scale", Vector3.ONE, 0.14).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)

@@ -1,0 +1,948 @@
+class_name TankController
+extends CharacterBody3D
+## Reusable modular tank controller for TankBase.tscn (Phase 2).
+## Auto-normalizes every tank GLB to ~1.45m wide to fit the 1m prop grid cleanly.
+## Drives Chassis, Turret yaw, Barrel recoil, underglow ring, diegetic HP bar,
+## 5 Special Ammo types, all 10 tank Supers/Ultras, knockback, slow, and EMP stun.
+
+signal tank_killed(victim_id: int, killer_id: int)
+
+const PROJECTILE_SCENE := preload("res://scenes/Projectile.tscn")
+const TARGET_TANK_WIDTH := 1.45
+const RECOIL_DISTANCE := 0.24
+const RESPAWN_TIME := 3.0
+const SPAWN_SHIELD_TIME := 2.0
+
+const AMMO_NAME_TO_KIND := {
+	"AP-Slugs": "ap",
+	"Shrapnel": "shrapnel",
+	"Flak": "shrapnel",
+	"Thermite": "thermite",
+	"Breacher": "breacher",
+	"Ricochet": "ricochet",
+}
+
+var player_id := 1
+var tank_id := "cowboy"
+var player_color := Color("#ff4d4d")
+var is_local_pc := false
+var is_ai_bot := false
+var _ai_strafe_dir := 1.0
+var _ai_strafe_timer := 1.6
+var _ai_super_think := 2.0
+
+var max_hp := 4.0
+var hp := 4.0
+var move_speed := 7.6
+var turn_speed := 4.2
+var fire_cd_max := 0.42
+var proj_speed := 26.0
+var proj_dmg := 1.0
+
+var _fire_cd := 0.0
+var _recoil := 0.0
+var _aim_dir := Vector3.FORWARD
+var _alive := true
+var _respawn_timer := 0.0
+var _spawn_pos := Vector3.ZERO
+var _spawn_yaw := 0.0
+
+# Phase 2 status effects
+var _knock_vel := Vector3.ZERO
+var _stun_timer := 0.0
+var _slow_factor := 1.0
+var _slow_timer := 0.0
+var _shield_timer := 0.0
+var _boost_mult := 1.0
+var _boost_timer := 0.0
+var _prev_super_ready := true
+var _ram_timer := 0.0
+var _ram_dir := Vector3.FORWARD
+var _ram_plow: Node3D = null
+var _pc_ammo_mode := "standard"
+var _pc_ammo_idx := 0
+
+var _model_root: Node3D
+var _turret_node: Node3D
+var _barrel_node: Node3D
+var _muzzle_node: Node3D
+var _barrel_rest_pos := Vector3.ZERO
+var _underglow_mesh: MeshInstance3D
+var _hp_bar_root: Node3D
+var _hp_pips: Array[MeshInstance3D] = []
+var _aim_line_mesh: MeshInstance3D
+var _aim_ring_mesh: MeshInstance3D
+var _shop_ghost_mesh: MeshInstance3D
+var _shop_preview_item := ""
+var _is_ability_aiming := false
+
+
+func is_alive() -> bool:
+	return _alive
+
+
+func setup(p_id: int, p_tank_id: String, p_color: Color, spawn_transform: Transform3D, local_pc: bool = false, ai_bot: bool = false) -> void:
+	player_id = p_id
+	tank_id = p_tank_id
+	player_color = p_color
+	is_local_pc = local_pc
+	is_ai_bot = ai_bot
+	_ai_strafe_dir = 1.0 if (p_id % 2 == 0) else -1.0
+	global_transform = spawn_transform
+	_spawn_pos = spawn_transform.origin
+	_spawn_yaw = spawn_transform.basis.get_euler().y
+
+	var info := GameManager.get_tank_info(tank_id)
+	max_hp = float(info.max_hp)
+	hp = max_hp
+	move_speed = float(info.speed)
+	turn_speed = float(info.turn_speed)
+	fire_cd_max = float(info.fire_cd)
+	proj_speed = float(info.proj_speed)
+	proj_dmg = float(info.proj_dmg)
+
+	_mount_and_normalize_tank_glb(info.glb)
+	_apply_underglow_color()
+	_build_diegetic_hp_bar()
+
+
+func _ready() -> void:
+	add_to_group("tanks")
+	collision_layer = 2
+	collision_mask = 1 | 2 | 8
+	_underglow_mesh = get_node_or_null("UnderglowRing")
+	_hp_bar_root = get_node_or_null("HpBarAnchor")
+	_build_ability_reticles()
+
+
+func _build_ability_reticles() -> void:
+	# Directional line indicator for line/dash/stream abilities
+	_aim_line_mesh = MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.55, 0.05, 8.0)
+	_aim_line_mesh.mesh = bm
+	var lmat := StandardMaterial3D.new()
+	lmat.albedo_color = Color(0.98, 0.80, 0.08, 0.55)
+	lmat.emission_enabled = true
+	lmat.emission = Color("#facc15")
+	lmat.emission_energy_multiplier = 2.8
+	lmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	lmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_aim_line_mesh.material_override = lmat
+	_aim_line_mesh.visible = false
+	_aim_line_mesh.top_level = true
+	add_child(_aim_line_mesh)
+
+	# Ground landing reticle for lobbed / AoE abilities
+	_aim_ring_mesh = MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 2.2
+	tm.outer_radius = 2.55
+	tm.rings = 32
+	tm.ring_segments = 8
+	_aim_ring_mesh.mesh = tm
+	var rmat := StandardMaterial3D.new()
+	rmat.albedo_color = Color(0.98, 0.80, 0.08, 0.72)
+	rmat.emission_enabled = true
+	rmat.emission = Color("#facc15")
+	rmat.emission_energy_multiplier = 3.0
+	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_aim_ring_mesh.material_override = rmat
+	_aim_ring_mesh.visible = false
+	_aim_ring_mesh.top_level = true
+	add_child(_aim_ring_mesh)
+
+	# Glowing green placement preview footprint for Zombies Phone Shop
+	_shop_ghost_mesh = MeshInstance3D.new()
+	var gbm := BoxMesh.new()
+	gbm.size = Vector3(1.8, 0.35, 1.1)
+	_shop_ghost_mesh.mesh = gbm
+	var gmat := StandardMaterial3D.new()
+	gmat.albedo_color = Color(0.14, 0.92, 0.38, 0.48)
+	gmat.emission_enabled = true
+	gmat.emission = Color("#22c55e")
+	gmat.emission_energy_multiplier = 2.4
+	gmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_shop_ghost_mesh.material_override = gmat
+	_shop_ghost_mesh.visible = false
+	_shop_ghost_mesh.top_level = true
+	add_child(_shop_ghost_mesh)
+
+
+func set_shop_preview(item_id: String) -> void:
+	_shop_preview_item = item_id
+	if _shop_ghost_mesh == null:
+		return
+	_shop_ghost_mesh.visible = (item_id != "" and _alive)
+	if item_id == "sandbag":
+		_shop_ghost_mesh.scale = Vector3(1.1, 1.0, 0.65)
+	else:
+		_shop_ghost_mesh.scale = Vector3(0.75, 1.0, 1.25)
+
+
+func get_shop_placement_pos() -> Vector3:
+	return global_position + _aim_dir * 2.8
+
+
+func _uses_ground_reticle(kind: String) -> bool:
+	if kind == "super":
+		return tank_id == "artillery"
+	return tank_id in ["artillery", "atomic", "toxic", "pyro", "spectre", "slugger"] and not (tank_id == "artillery")
+
+
+func _update_ability_reticle(show: bool, kind: String, dir: Vector3, mag: float) -> void:
+	_is_ability_aiming = show
+	if not show or not _alive:
+		if _aim_line_mesh != null:
+			_aim_line_mesh.visible = false
+		if _aim_ring_mesh != null:
+			_aim_ring_mesh.visible = false
+		return
+	# Player-colored live preview (Ultra blends vivid purple accent for instant projector readability)
+	var col: Color
+	if kind == "ultra":
+		col = player_color.lerp(Color("#a855f7"), 0.55)
+	else:
+		col = player_color
+	var flat := Vector3(dir.x, 0.0, dir.z).normalized()
+	if flat.length_squared() < 0.01:
+		flat = _aim_dir
+	if _uses_ground_reticle(kind):
+		_aim_line_mesh.visible = false
+		_aim_ring_mesh.visible = true
+		var rmat := _aim_ring_mesh.material_override as StandardMaterial3D
+		rmat.albedo_color = Color(col.r, col.g, col.b, 0.78)
+		rmat.emission = col
+		var max_rng: float = 11.5 if tank_id != "slugger" else 4.5
+		var dist := clampf(mag, 0.30, 1.0) * max_rng
+		var land := global_position + flat * dist
+		land.x = clampf(land.x, -ArenaBuilder.HALF_W + 1.5, ArenaBuilder.HALF_W - 1.5)
+		land.z = clampf(land.z, -ArenaBuilder.HALF_D + 1.5, ArenaBuilder.HALF_D - 1.5)
+		_aim_ring_mesh.global_position = Vector3(land.x, 0.12, land.z)
+	else:
+		_aim_ring_mesh.visible = false
+		_aim_line_mesh.visible = true
+		var lmat := _aim_line_mesh.material_override as StandardMaterial3D
+		lmat.albedo_color = Color(col.r, col.g, col.b, 0.62)
+		lmat.emission = col
+		var beam_len := clampf(mag, 0.45, 1.0) * 10.5
+		_aim_line_mesh.scale = Vector3(1.0, 1.0, beam_len / 8.0)
+		var mid := global_position + flat * (beam_len * 0.5 + 0.5) + Vector3(0.0, 0.12, 0.0)
+		_aim_line_mesh.look_at_from_position(mid, global_position + flat * (beam_len + 1.0) + Vector3(0.0, 0.12, 0.0), Vector3.UP)
+
+
+func find_smart_aim_dir(max_range: float = 22.0) -> Vector3:
+	var best_dir := _aim_dir
+	var best_d := max_range
+	if GameManager.match_mode == GameManager.MatchMode.ZOMBIES:
+		for zn in get_tree().get_nodes_in_group("zombies"):
+			if zn is ZombieUnit and (zn as ZombieUnit).is_alive():
+				var zd := (zn as Node3D).global_position - global_position
+				zd.y = 0.0
+				var zdist := zd.length()
+				if zdist < best_d and zdist > 0.2:
+					best_d = zdist
+					best_dir = zd.normalized()
+		if best_d < max_range:
+			return best_dir
+	for n in get_tree().get_nodes_in_group("tanks"):
+		if n is TankController and (n as TankController).player_id != player_id and (n as TankController).is_alive():
+			var d := (n as TankController).global_position - global_position
+			d.y = 0.0
+			var dist := d.length()
+			if dist < best_d and dist > 0.2:
+				best_d = dist
+				best_dir = d.normalized()
+	return best_dir
+
+
+func _compute_ai_input(delta: float) -> Dictionary:
+	_ai_strafe_timer -= delta
+	if _ai_strafe_timer <= 0.0:
+		_ai_strafe_timer = randf_range(1.4, 2.8)
+		_ai_strafe_dir = -_ai_strafe_dir
+	_ai_super_think = maxf(0.0, _ai_super_think - delta)
+
+	var target: Node3D = null
+	var best_d := 999.0
+	if GameManager.match_mode == GameManager.MatchMode.ZOMBIES:
+		for zn in get_tree().get_nodes_in_group("zombies"):
+			if zn is ZombieUnit and (zn as ZombieUnit).is_alive():
+				var d := global_position.distance_to((zn as Node3D).global_position)
+				if d < best_d:
+					best_d = d
+					target = zn as Node3D
+	else:
+		for tn in get_tree().get_nodes_in_group("tanks"):
+			if tn is TankController and (tn as TankController).player_id != player_id and (tn as TankController).is_alive():
+				var d := global_position.distance_to((tn as Node3D).global_position)
+				if d < best_d:
+					best_d = d
+					target = tn as Node3D
+
+	var move_v := Vector2.ZERO
+	var aim_v := Vector2(_aim_dir.x, _aim_dir.z)
+	var fire := false
+	var use_ability := false
+	var ab_kind := "super"
+
+	if target != null:
+		var to_t := target.global_position - global_position
+		to_t.y = 0.0
+		var dist := to_t.length()
+		var dir := to_t.normalized() if dist > 0.1 else Vector3.FORWARD
+		aim_v = Vector2(dir.x, dir.z)
+		fire = dist <= 19.5
+
+		# Ideal engagement band: kite back from zombies if too close, strafe mid-range, advance if far
+		var side := dir.cross(Vector3.UP).normalized() * _ai_strafe_dir
+		var want_dir := Vector3.ZERO
+		var ideal_min := 5.5 if GameManager.match_mode == GameManager.MatchMode.ZOMBIES else 6.5
+		var ideal_max := 10.5 if GameManager.match_mode == GameManager.MatchMode.ZOMBIES else 12.0
+		if dist < ideal_min:
+			want_dir = (-dir * 0.85 + side * 0.55).normalized()
+		elif dist > ideal_max:
+			want_dir = (dir * 0.85 + side * 0.35).normalized()
+		else:
+			want_dir = side * 0.72
+
+		var steer := _ai_steer_obstacles(want_dir)
+		move_v = Vector2(steer.x, steer.z)
+
+		# Use Super / Ultra smartly when ready and target is in sweet spot
+		if _ai_super_think <= 0.0 and dist <= 12.5 and GameManager.players.has(player_id):
+			var s: Dictionary = GameManager.players[player_id]
+			if bool(s.ultra_ready) and tank_id != "burster":
+				use_ability = true
+				ab_kind = "ultra"
+				_ai_super_think = 2.6
+			elif float(s.super_cd) <= 0.05:
+				use_ability = true
+				ab_kind = "super"
+				_ai_super_think = 2.2
+	elif GameManager.match_mode == GameManager.MatchMode.ZOMBIES:
+		# Between waves / no zombies: regroup gently near the closest human teammate
+		var buddy: Node3D = null
+		var bd := 999.0
+		for tn in get_tree().get_nodes_in_group("tanks"):
+			if tn is TankController and (tn as TankController).player_id != player_id and not (tn as TankController).is_ai_bot and (tn as TankController).is_alive():
+				var d := global_position.distance_to((tn as Node3D).global_position)
+				if d < bd:
+					bd = d
+					buddy = tn as Node3D
+		if buddy != null and bd > 4.8:
+			var to_b := buddy.global_position - global_position
+			to_b.y = 0.0
+			var sb := _ai_steer_obstacles(to_b.normalized())
+			move_v = Vector2(sb.x, sb.z)
+			aim_v = move_v
+
+	return {
+		"move": move_v,
+		"aim": aim_v,
+		"fire": fire,
+		"ability": use_ability,
+		"ab_kind": ab_kind,
+	}
+
+
+func _ai_steer_obstacles(desired_dir: Vector3) -> Vector3:
+	if desired_dir.length_squared() < 0.01:
+		return Vector3.ZERO
+	var space := get_world_3d().direct_space_state
+	var origin := global_position + Vector3(0.0, 0.55, 0.0)
+	var exclude: Array[RID] = [get_rid()]
+	var q_fwd := PhysicsRayQueryParameters3D.create(origin, origin + desired_dir * 2.4, 1 | 8, exclude)
+	if space.intersect_ray(q_fwd).is_empty():
+		return desired_dir
+	for deg in [35.0, -35.0, 68.0, -68.0, 105.0, -105.0]:
+		var cand := desired_dir.rotated(Vector3.UP, deg_to_rad(deg)).normalized()
+		var qc := PhysicsRayQueryParameters3D.create(origin, origin + cand * 2.4, 1 | 8, exclude)
+		if space.intersect_ray(qc).is_empty():
+			return cand
+	return desired_dir
+
+
+func _compute_local_aabb(node: Node, xform: Transform3D) -> AABB:
+	var res := AABB()
+	var first := true
+	if node is MeshInstance3D and (node as MeshInstance3D).mesh != null:
+		var a: AABB = xform * (node as MeshInstance3D).mesh.get_aabb()
+		res = a
+		first = false
+	for ch in node.get_children():
+		var cx := xform
+		if ch is Node3D:
+			cx = xform * (ch as Node3D).transform
+		var ca := _compute_local_aabb(ch, cx)
+		if ca.size.length_squared() > 0.0:
+			res = ca if first else res.merge(ca)
+			first = false
+	return res
+
+
+func _mount_and_normalize_tank_glb(glb_path: String) -> void:
+	var holder := get_node_or_null("ModelHolder")
+	if holder == null:
+		return
+	for ch in holder.get_children():
+		ch.queue_free()
+	if not ResourceLoader.exists(glb_path):
+		push_warning("Missing tank GLB: %s" % glb_path)
+		return
+	var sc := load(glb_path) as PackedScene
+	if sc == null:
+		return
+	_model_root = sc.instantiate() as Node3D
+	# Normalize every tank uniformly to ~1.45m wide to match the 1m modular prop grid!
+	var raw_bb := _compute_local_aabb(_model_root, Transform3D.IDENTITY)
+	var scale_f := TARGET_TANK_WIDTH / maxf(0.1, raw_bb.size.x)
+	_model_root.scale = Vector3.ONE * scale_f
+	holder.add_child(_model_root)
+
+	_turret_node = _model_root.find_child("Turret", true, false) as Node3D
+	_barrel_node = _model_root.find_child("Barrel", true, false) as Node3D
+	_muzzle_node = _model_root.find_child("Muzzle", true, false) as Node3D
+	if _barrel_node != null:
+		_barrel_rest_pos = _barrel_node.position
+
+	# Fit overhead diegetic HP bar nicely above scaled turret/hat/vat/pod height
+	if _hp_bar_root != null:
+		_hp_bar_root.position.y = clampf(raw_bb.size.y * scale_f + 0.55, 1.85, 2.55)
+
+
+func _apply_underglow_color() -> void:
+	if _underglow_mesh == null:
+		return
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(player_color.r, player_color.g, player_color.b, 0.85)
+	mat.emission_enabled = true
+	mat.emission = player_color
+	mat.emission_energy_multiplier = 2.6
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_underglow_mesh.material_override = mat
+
+
+func _build_diegetic_hp_bar() -> void:
+	if _hp_bar_root == null:
+		return
+	for ch in _hp_bar_root.get_children():
+		ch.queue_free()
+	_hp_pips.clear()
+
+	var count := int(max_hp)
+	var pip_w := 0.28
+	var gap := 0.06
+	var total_w := count * pip_w + (count - 1) * gap
+
+	var bg := MeshInstance3D.new()
+	var bg_mesh := BoxMesh.new()
+	bg_mesh.size = Vector3(total_w + 0.14, 0.20, 0.04)
+	bg.mesh = bg_mesh
+	var bg_mat := StandardMaterial3D.new()
+	bg_mat.albedo_color = Color(0.05, 0.06, 0.08, 0.92)
+	bg_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bg.material_override = bg_mat
+	_hp_bar_root.add_child(bg)
+
+	for i in range(count):
+		var pip := MeshInstance3D.new()
+		var pm := BoxMesh.new()
+		pm.size = Vector3(pip_w, 0.12, 0.06)
+		pip.mesh = pm
+		pip.position = Vector3(-total_w * 0.5 + pip_w * 0.5 + i * (pip_w + gap), 0.0, 0.02)
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = player_color
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		pip.material_override = mat
+		_hp_bar_root.add_child(pip)
+		_hp_pips.append(pip)
+	_refresh_hp_pips()
+
+
+func _refresh_hp_pips() -> void:
+	for i in range(_hp_pips.size()):
+		var mat := _hp_pips[i].material_override as StandardMaterial3D
+		if mat != null:
+			mat.albedo_color = player_color if i < int(ceilf(hp)) else Color(0.20, 0.22, 0.26)
+
+
+func kick_recoil(amount: float = 1.0) -> void:
+	_recoil = minf(1.5, maxf(_recoil, amount))
+
+
+func apply_knockback(impulse: Vector3) -> void:
+	_knock_vel += Vector3(impulse.x, 0.0, impulse.z)
+
+
+func apply_slow(factor: float, duration: float) -> void:
+	_slow_factor = minf(_slow_factor, factor)
+	_slow_timer = maxf(_slow_timer, duration)
+
+
+func apply_speed_boost(mult: float, duration: float) -> void:
+	_boost_mult = maxf(_boost_mult, mult)
+	_boost_timer = maxf(_boost_timer, duration)
+
+
+func apply_stun(duration: float) -> void:
+	_stun_timer = maxf(_stun_timer, duration)
+	_knock_vel = Vector3.ZERO
+	velocity = Vector3.ZERO
+
+
+func heal(amount: float) -> void:
+	hp = minf(max_hp, hp + amount)
+	_refresh_hp_pips()
+	if GameManager.players.has(player_id):
+		GameManager.players[player_id].hp = int(ceilf(hp))
+
+
+func trigger_ram_boost(dir: Vector3, duration: float = 0.55) -> void:
+	_ram_dir = Vector3(dir.x, 0.0, dir.z).normalized()
+	if _ram_dir.length_squared() < 0.01:
+		_ram_dir = Vector3.FORWARD
+	_ram_timer = duration
+	rotation.y = atan2(-_ram_dir.x, -_ram_dir.z)
+	_clear_ram_plow()
+	if ResourceLoader.exists("res://assets/projectiles/ram_shock_plow.glb"):
+		var sc := load("res://assets/projectiles/ram_shock_plow.glb") as PackedScene
+		if sc != null:
+			_ram_plow = sc.instantiate() as Node3D
+			_ram_plow.position = Vector3(0.0, 0.12, -1.05)
+			_ram_plow.scale = Vector3.ONE * 0.92
+			add_child(_ram_plow)
+	AudioManager.play("earthshaker_slam", -1.5, 1.35)
+	ExplosionFactory.explode(global_position + _ram_dir * 1.1, 1.4, 0.0, 0.0, player_id, Color("#facc15"), 0.0, 0.4, false)
+
+
+func _clear_ram_plow() -> void:
+	if _ram_plow != null and is_instance_valid(_ram_plow):
+		_ram_plow.queue_free()
+	_ram_plow = null
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not is_local_pc or not _alive:
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.physical_keycode:
+			KEY_Q:
+				_pc_ammo_mode = "special" if _pc_ammo_mode == "standard" else "standard"
+			KEY_E:
+				_pc_ammo_idx = (_pc_ammo_idx + 1) % PickupItem.SPECIAL_TYPES.size()
+				if GameManager.players.has(player_id):
+					GameManager.players[player_id].special_ammo_type = PickupItem.SPECIAL_TYPES[_pc_ammo_idx]
+					GameManager.players[player_id].special_ammo_count = 10
+					_pc_ammo_mode = "special"
+			KEY_U:
+				if GameManager.players.has(player_id):
+					GameManager.players[player_id].ultra_ready = true
+					GameManager.players[player_id].ultra_kills_left = 0
+
+
+func _physics_process(delta: float) -> void:
+	var cam := get_viewport().get_camera_3d()
+	if cam != null and _hp_bar_root != null:
+		_hp_bar_root.global_basis = cam.global_basis
+
+	if GameManager.phase != GameManager.Phase.PLAYING:
+		velocity = Vector3.ZERO
+		_update_ability_reticle(false, "super", Vector3.FORWARD, 0.0)
+		if _barrel_node != null:
+			_recoil = maxf(0.0, _recoil - delta * 3.0)
+			_barrel_node.position = _barrel_rest_pos + Vector3(0.0, 0.0, _recoil * RECOIL_DISTANCE)
+		return
+
+	if GameManager.players.has(player_id):
+		var s: Dictionary = GameManager.players[player_id]
+		var prev_cd: float = float(s.super_cd)
+		s.super_cd = maxf(0.0, prev_cd - delta)
+		if prev_cd > 0.0 and float(s.super_cd) <= 0.0 and not _prev_super_ready:
+			_prev_super_ready = true
+			AudioManager.play("super_ready", -2.5)
+		elif float(s.super_cd) > 0.0:
+			_prev_super_ready = false
+		s.hp = int(ceilf(hp))
+		s.alive = _alive
+		if _alive:
+			s.respawn_left = 0.0
+		elif GameManager.match_mode == GameManager.MatchMode.LAST_TANK_STANDING or GameManager.match_mode == GameManager.MatchMode.ZOMBIES:
+			s.respawn_left = -1.0
+		else:
+			s.respawn_left = maxf(0.0, _respawn_timer)
+
+	if not _alive:
+		if GameManager.match_mode != GameManager.MatchMode.LAST_TANK_STANDING and GameManager.match_mode != GameManager.MatchMode.ZOMBIES:
+			_respawn_timer -= delta
+			if _respawn_timer <= 0.0:
+				var main := get_tree().current_scene
+				if main != null and main.has_method("get_safe_spawn_transform"):
+					respawn(main.get_safe_spawn_transform(player_id))
+				else:
+					respawn()
+		return
+
+	_fire_cd = maxf(0.0, _fire_cd - delta)
+	_recoil = maxf(0.0, _recoil - delta * 2.5)
+	_knock_vel = _knock_vel.move_toward(Vector3.ZERO, 34.0 * delta)
+	if _shield_timer > 0.0:
+		_shield_timer = maxf(0.0, _shield_timer - delta)
+		_update_shield_visual()
+	if _slow_timer > 0.0:
+		_slow_timer -= delta
+		if _slow_timer <= 0.0:
+			_slow_factor = 1.0
+	if _boost_timer > 0.0:
+		_boost_timer -= delta
+		if _boost_timer <= 0.0:
+			_boost_mult = 1.0
+	if _stun_timer > 0.0:
+		_stun_timer -= delta
+
+	var move_vec := Vector2.ZERO
+	var aim_vec := Vector2.ZERO
+	var want_fire := false
+	var want_super := false
+	var want_ability_fire := false
+	var ability_fire_kind := "super"
+	var ability_smart := false
+	var ability_aim_dir := _aim_dir
+	var ammo_mode := "standard"
+	var simple_mode := false
+
+	if is_ai_bot:
+		var bot_inp := _compute_ai_input(delta)
+		move_vec = bot_inp.move
+		aim_vec = bot_inp.aim
+		want_fire = bool(bot_inp.fire)
+		ammo_mode = "special" if (GameManager.players.has(player_id) and int(GameManager.players[player_id].special_ammo_count) > 0) else "standard"
+		if bool(bot_inp.ability):
+			want_ability_fire = true
+			ability_fire_kind = str(bot_inp.ab_kind)
+			ability_smart = true
+	elif is_local_pc:
+		move_vec = _read_pc_move()
+		aim_vec = _read_pc_aim(cam)
+		want_fire = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+		want_super = Input.is_physical_key_pressed(KEY_SPACE)
+		ammo_mode = _pc_ammo_mode
+	elif GameManager.players.has(player_id):
+		var inp: Dictionary = GameManager.players[player_id].input
+		move_vec = Vector2(float(inp.move_x), float(inp.move_y))
+		aim_vec = Vector2(float(inp.aim_x), float(inp.aim_y))
+		simple_mode = bool(inp.get("simple_mode", false))
+		ammo_mode = str(inp.ammo_mode)
+		if simple_mode:
+			# SIMPLE mode: auto-use Special Ammo when available, fallback to Standard; always auto-fire!
+			ammo_mode = "special" if int(GameManager.players[player_id].special_ammo_count) > 0 else "standard"
+			if aim_vec.length() <= 0.18:
+				var smart := find_smart_aim_dir(20.0)
+				aim_vec = Vector2(smart.x, smart.z)
+			want_fire = move_vec.length() > 0.12 or Vector2(float(inp.aim_x), float(inp.aim_y)).length() > 0.18
+		elif str(inp.fire_mode) == "auto":
+			want_fire = bool(inp.fire_down) and aim_vec.length() > 0.25
+		else:
+			want_fire = bool(inp.fire_release)
+		inp.fire_release = false
+
+		# Live PRO hold-drag ability aiming reticle (auto-hides on cancel)
+		if bool(inp.get("ability_aiming", false)) and not bool(inp.get("ability_cancel", false)):
+			var av := Vector2(float(inp.get("ability_aim_x", 0.0)), float(inp.get("ability_aim_y", 0.0)))
+			var mag: float = float(inp.get("ability_aim_mag", av.length()))
+			var adir := Vector3(av.x, 0.0, av.y).normalized() if av.length() > 0.15 else _aim_dir
+			_update_ability_reticle(true, str(inp.get("ability_aim_kind", "super")), adir, mag)
+		else:
+			_update_ability_reticle(false, "super", Vector3.FORWARD, 0.0)
+
+		if bool(inp.get("ability_fire", false)):
+			if not bool(inp.get("ability_cancel", false)):
+				want_ability_fire = true
+				ability_fire_kind = str(inp.get("ability_fire_kind", "super"))
+				ability_smart = bool(inp.get("ability_smart_aim", false))
+				var fv := Vector2(float(inp.get("ability_aim_x", 0.0)), float(inp.get("ability_aim_y", 0.0)))
+				if fv.length() > 0.15:
+					ability_aim_dir = Vector3(fv.x, 0.0, fv.y).normalized()
+			inp.ability_fire = false
+			inp.ability_cancel = false
+		if bool(inp.super_pressed):
+			want_super = true
+			inp.super_pressed = false
+
+	# Slugger Wrecking Ram overrides movement & smashes destructibles + launches enemies like pinballs
+	if _ram_timer > 0.0:
+		_ram_timer -= delta
+		velocity = _ram_dir * (move_speed * 3.0)
+		move_and_slide()
+		global_position.y = 0.0
+		if int(Time.get_ticks_msec() / 45) % 2 == 0:
+			ExplosionFactory.spawn_trail_puff(global_position - _ram_dir * 0.9 + Vector3(randf_range(-0.4, 0.4), 0.25, randf_range(-0.4, 0.4)), Color(0.68, 0.60, 0.46, 0.55), 0.34, 0.35, false)
+		_check_ram_impacts()
+		if _ram_timer <= 0.0:
+			_clear_ram_plow()
+	else:
+		var eff_speed := move_speed * _slow_factor * _boost_mult
+		var target_vel := Vector3.ZERO
+		if _stun_timer <= 0.0 and move_vec.length() > 0.12:
+			var m := move_vec.limit_length(1.0)
+			target_vel = Vector3(m.x, 0.0, m.y) * eff_speed
+			var target_yaw := atan2(-m.x, -m.y)
+			rotation.y = lerp_angle(rotation.y, target_yaw, clampf(turn_speed * delta * 2.2, 0.0, 1.0))
+
+		velocity.x = move_toward(velocity.x, target_vel.x, 38.0 * delta) + _knock_vel.x
+		velocity.z = move_toward(velocity.z, target_vel.z, 38.0 * delta) + _knock_vel.z
+		velocity.y = 0.0
+		move_and_slide()
+		global_position.y = 0.0
+
+	if aim_vec.length() > 0.18:
+		var a := aim_vec.normalized()
+		_aim_dir = Vector3(a.x, 0.0, a.y)
+	if _turret_node != null:
+		var desired_world_yaw := atan2(-_aim_dir.x, -_aim_dir.z)
+		var local_target := wrapf(desired_world_yaw - rotation.y, -PI, PI)
+		_turret_node.rotation.y = lerp_angle(_turret_node.rotation.y, local_target, clampf(16.0 * delta, 0.0, 1.0))
+
+	if _barrel_node != null:
+		_barrel_node.position = _barrel_rest_pos + Vector3(0.0, 0.0, _recoil * RECOIL_DISTANCE)
+
+	if _shop_ghost_mesh != null and _shop_ghost_mesh.visible:
+		var gp := get_shop_placement_pos()
+		_shop_ghost_mesh.global_position = Vector3(gp.x, 0.20, gp.z)
+		_shop_ghost_mesh.rotation.y = atan2(-_aim_dir.x, -_aim_dir.z)
+
+	if _stun_timer <= 0.0:
+		if want_fire and _fire_cd <= 0.0:
+			_fire_weapon(ammo_mode)
+		if want_ability_fire:
+			var final_dir := find_smart_aim_dir() if ability_smart else ability_aim_dir
+			try_trigger_specific_ability(ability_fire_kind, final_dir)
+		elif want_super:
+			try_trigger_ability()
+
+
+func _check_ram_impacts() -> void:
+	for i in range(get_slide_collision_count()):
+		var col := get_slide_collision(i).get_collider()
+		if col is TankController and col.player_id != player_id:
+			col.take_damage(1.8, player_id)
+			col.apply_knockback(_ram_dir * 24.0)
+			_ram_timer = 0.0
+			_clear_ram_plow()
+			ExplosionFactory.explode(global_position + _ram_dir * 1.0, 2.5, 0.0, 0.0, player_id, Color("#facc15"), 0.0, 0.9, false)
+			return
+		var par: Node = col.get_parent() if col != null else null
+		if par != null and par.has_method("apply_damage"):
+			# Wrecking Ram smashes straight through destructible walls without stopping!
+			par.apply_damage(10.0, player_id)
+			ExplosionFactory.explode(global_position + _ram_dir * 1.0, 1.8, 0.0, 0.0, player_id, Color("#facc15"), 0.0, 0.55, false)
+
+
+func play_caster_sfx(sfx_name: String, vol_db: float = -1.5, pitch: float = 1.0) -> void:
+	## Split Audio: phone players hear their own firing/casting SFX on their phone speaker,
+	## while all bullet landings, hits, and explosions boom on the host PC / projector speakers!
+	if not is_local_pc and GraphicsSettings.split_phone_sfx:
+		NetworkManager.send_sfx(player_id, sfx_name)
+	else:
+		AudioManager.play(sfx_name, vol_db, pitch)
+
+
+func _fire_weapon(ammo_mode: String) -> void:
+	var kind := "standard"
+	var p_col := player_color
+	var cd_mult := 1.0
+
+	if ammo_mode == "special" and GameManager.players.has(player_id):
+		var s: Dictionary = GameManager.players[player_id]
+		if int(s.special_ammo_count) > 0:
+			var t_name := str(s.special_ammo_type)
+			kind = str(AMMO_NAME_TO_KIND.get(t_name, "standard"))
+			s.special_ammo_count = int(s.special_ammo_count) - 1
+			if kind == "breacher":
+				cd_mult = 1.2
+			match kind:
+				"ap": p_col = Color("#38bdf8")
+				"shrapnel": p_col = Color("#ef4444")
+				"thermite": p_col = Color("#f97316")
+				"breacher": p_col = Color("#eab308")
+				"ricochet": p_col = Color("#fde047")
+
+	_fire_cd = fire_cd_max * cd_mult
+	_recoil = 1.0
+	var spawn_pos := global_position + Vector3(0.0, 0.85, 0.0) + _aim_dir * 1.4
+	if _muzzle_node != null:
+		spawn_pos = _muzzle_node.global_position
+		spawn_pos.y = maxf(0.60, spawn_pos.y)
+
+	var proj := PROJECTILE_SCENE.instantiate() as Projectile
+	get_tree().current_scene.add_child(proj)
+	proj.setup(spawn_pos, _aim_dir, proj_speed, proj_dmg, player_id, p_col, kind)
+	if not is_local_pc and GraphicsSettings.split_phone_sfx:
+		NetworkManager.send_sfx(player_id, "fire_" + kind)
+	else:
+		AudioManager.play_weapon(kind)
+	NetworkManager.queue_haptic(player_id, "fire")
+
+
+func try_trigger_ability() -> void:
+	if not GameManager.players.has(player_id):
+		return
+	var s: Dictionary = GameManager.players[player_id]
+	if bool(s.ultra_ready):
+		try_trigger_specific_ability("ultra", _aim_dir)
+		return
+	try_trigger_specific_ability("super", _aim_dir)
+
+
+func try_trigger_specific_ability(kind: String, aim_dir: Vector3) -> void:
+	if not GameManager.players.has(player_id):
+		return
+	var dir := Vector3(aim_dir.x, 0.0, aim_dir.z).normalized()
+	if dir.length_squared() < 0.01:
+		dir = _aim_dir
+	_aim_dir = dir
+	var s: Dictionary = GameManager.players[player_id]
+	if kind == "ultra":
+		if bool(s.ultra_ready):
+			var fired := TankAbilities.trigger_ultra(self, dir)
+			if fired:
+				GameManager.consume_ultra_charge(player_id)
+				NetworkManager.queue_haptic(player_id, "ultra")
+		return
+
+	if float(s.super_cd) <= 0.05:
+		s.super_cd = float(s.super_max_cd)
+		TankAbilities.trigger_super(self, dir)
+		NetworkManager.queue_haptic(player_id, "super")
+
+
+func take_damage(amount: float, attacker_id: int) -> void:
+	if not _alive or _shield_timer > 0.0 or GameManager.phase != GameManager.Phase.PLAYING:
+		return
+	var prev_hp := hp
+	hp = maxf(0.0, hp - amount)
+	var dealt := prev_hp - hp
+	_refresh_hp_pips()
+	GameManager.record_damage(attacker_id, player_id, dealt)
+	if dealt > 0.0 and attacker_id != player_id:
+		GameManager.record_shell_hit(attacker_id, player_id)
+	AudioManager.play("tank_hit", -1.5, randf_range(0.92, 1.08))
+	NetworkManager.queue_haptic(player_id, "hit")
+	if GameManager.players.has(player_id):
+		GameManager.players[player_id].hp = int(ceilf(hp))
+	if hp <= 0.0:
+		_alive = false
+		_update_ability_reticle(false, "super", Vector3.FORWARD, 0.0)
+		set_shop_preview("")
+		_respawn_timer = 9999.0 if (GameManager.match_mode == GameManager.MatchMode.LAST_TANK_STANDING or GameManager.match_mode == GameManager.MatchMode.ZOMBIES) else RESPAWN_TIME
+		visible = false
+		set_deferred("collision_layer", 0)
+		ExplosionFactory.explode(global_position, 2.8, 0.0, 6.0, attacker_id, player_color, 0.6, 1.0, true)
+		GameManager.record_kill(player_id, attacker_id)
+		tank_killed.emit(player_id, attacker_id)
+
+
+func _update_shield_visual() -> void:
+	if _underglow_mesh == null:
+		return
+	var mat := _underglow_mesh.material_override as StandardMaterial3D
+	if mat == null:
+		return
+	if _shield_timer > 0.0:
+		var pulse := 0.5 + 0.5 * sin(_shield_timer * 20.0)
+		var col := player_color.lerp(Color.WHITE, 0.65 * pulse)
+		mat.albedo_color = Color(col.r, col.g, col.b, 0.92)
+		mat.emission = col
+		mat.emission_energy_multiplier = 3.8
+	else:
+		mat.albedo_color = Color(player_color.r, player_color.g, player_color.b, 0.85)
+		mat.emission = player_color
+		mat.emission_energy_multiplier = 2.6
+
+
+func reset_for_round(spawn_transform: Transform3D) -> void:
+	hp = max_hp
+	_alive = true
+	_respawn_timer = 0.0
+	_knock_vel = Vector3.ZERO
+	_stun_timer = 0.0
+	_slow_factor = 1.0
+	_slow_timer = 0.0
+	_boost_mult = 1.0
+	_boost_timer = 0.0
+	_shield_timer = 0.0
+	_ram_timer = 0.0
+	_clear_ram_plow()
+	_update_ability_reticle(false, "super", Vector3.FORWARD, 0.0)
+	_fire_cd = 0.0
+	_recoil = 0.0
+	_prev_super_ready = true
+	_spawn_pos = spawn_transform.origin
+	_spawn_yaw = spawn_transform.basis.get_euler().y
+	global_transform = spawn_transform
+	_aim_dir = -spawn_transform.basis.z
+	if _turret_node != null:
+		_turret_node.rotation = Vector3.ZERO
+	if _barrel_node != null:
+		_barrel_node.position = _barrel_rest_pos
+		_barrel_node.rotation = Vector3.ZERO
+	visible = true
+	collision_layer = 2
+	set_deferred("collision_layer", 2)
+	_update_shield_visual()
+	_refresh_hp_pips()
+	if GameManager.players.has(player_id):
+		var s: Dictionary = GameManager.players[player_id]
+		s.hp = int(max_hp)
+		s.alive = true
+		s.respawn_left = 0.0
+
+
+func respawn(override_xform: Variant = null) -> void:
+	var xf: Transform3D
+	if override_xform is Transform3D:
+		xf = override_xform
+	else:
+		xf = Transform3D(Basis.from_euler(Vector3(0.0, _spawn_yaw, 0.0)), _spawn_pos)
+	hp = max_hp
+	_alive = true
+	_respawn_timer = 0.0
+	_knock_vel = Vector3.ZERO
+	_stun_timer = 0.0
+	_slow_factor = 1.0
+	_slow_timer = 0.0
+	_shield_timer = SPAWN_SHIELD_TIME
+	_ram_timer = 0.0
+	visible = true
+	global_transform = xf
+	set_deferred("collision_layer", 2)
+	_update_shield_visual()
+	_refresh_hp_pips()
+	if GameManager.players.has(player_id):
+		var s: Dictionary = GameManager.players[player_id]
+		s.hp = int(max_hp)
+		s.alive = true
+		s.respawn_left = 0.0
+
+
+func _read_pc_move() -> Vector2:
+	var v := Vector2.ZERO
+	if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT): v.x -= 1.0
+	if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT): v.x += 1.0
+	if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP): v.y -= 1.0
+	if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN): v.y += 1.0
+	return v
+
+
+func _read_pc_aim(cam: Camera3D) -> Vector2:
+	if cam == null:
+		return Vector2.ZERO
+	var mpos := get_viewport().get_mouse_position()
+	var hit = Plane(Vector3.UP, 0.85).intersects_ray(cam.project_ray_origin(mpos), cam.project_ray_normal(mpos))
+	if hit == null:
+		return Vector2.ZERO
+	var d: Vector3 = hit - global_position
+	return Vector2(d.x, d.z).normalized() if Vector2(d.x, d.z).length() > 0.25 else Vector2.ZERO
