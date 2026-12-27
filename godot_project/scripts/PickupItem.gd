@@ -92,8 +92,11 @@ func _on_body_entered(body: Node) -> void:
 	var s: Dictionary = GameManager.players[tank.player_id]
 	match kind:
 		Kind.SPECIAL_AMMO:
-			s.special_ammo_type = SPECIAL_TYPES[ammo_index]
-			s.special_ammo_count = mini(16, int(s.special_ammo_count) + 6)
+			# Refill this tank's own signature Special Ammo (keep unique identity!)
+			var info := GameManager.get_tank_info(str(s.tank))
+			s.special_ammo_type = str(info.special_ammo)
+			var cap := int(info.get("special_max", 10)) + 4
+			s.special_ammo_count = mini(cap, int(s.special_ammo_count) + 6)
 			AudioManager.play("pickup_ammo", -1.5)
 			NetworkManager.queue_haptic(tank.player_id, "fire")
 		Kind.REPAIR_KIT:

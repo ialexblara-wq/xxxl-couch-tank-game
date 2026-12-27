@@ -14,6 +14,18 @@ const RESPAWN_TIME := 3.0
 const SPAWN_SHIELD_TIME := 2.0
 
 const AMMO_NAME_TO_KIND := {
+	# 10 Unique Signature Special Ammo Types
+	"Golden Ricochet": "golden_ricochet",
+	"Dragon's Breath": "dragons_breath",
+	"Bunker Buster":   "bunker_buster",
+	"Shadow Kunai":    "shadow_kunai",
+	"Pulse Beams":     "pulse_beam",
+	"Skim Discs":      "skim_disc",
+	"Flak Airburst":   "flak_airburst",
+	"Isotope Shells":  "isotope_shell",
+	"Acid Globs":      "acid_glob",
+	"Micro-Rockets":   "micro_rocket",
+	# Legacy aliases
 	"AP-Slugs": "ap",
 	"Shrapnel": "shrapnel",
 	"Flak": "shrapnel",
@@ -63,6 +75,8 @@ var _pc_ammo_mode := "standard"
 var _pc_ammo_idx := 0
 
 var _model_root: Node3D
+var _contact_shadow: MeshInstance3D
+var _tread_dust: GPUParticles3D
 var _turret_node: Node3D
 var _barrel_node: Node3D
 var _muzzle_node: Node3D
@@ -112,7 +126,58 @@ func _ready() -> void:
 	collision_mask = 1 | 2 | 8
 	_underglow_mesh = get_node_or_null("UnderglowRing")
 	_hp_bar_root = get_node_or_null("HpBarAnchor")
+	_build_contact_shadow_and_dust()
 	_build_ability_reticles()
+
+
+func _build_contact_shadow_and_dust() -> void:
+	# Soft grounded contact AO shadow directly underneath treads
+	var cs_tex := ExplosionFactory.get_contact_shadow_texture()
+	if cs_tex != null:
+		_contact_shadow = MeshInstance3D.new()
+		var pm := PlaneMesh.new()
+		pm.size = Vector2(2.3, 2.7)
+		_contact_shadow.mesh = pm
+		_contact_shadow.position = Vector3(0.0, 0.028, 0.0)
+		_contact_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var cmat := StandardMaterial3D.new()
+		cmat.albedo_texture = cs_tex
+		cmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_contact_shadow.material_override = cmat
+		add_child(_contact_shadow)
+
+	# Realistic tread dust plume kicking up behind moving tanks
+	_tread_dust = GPUParticles3D.new()
+	_tread_dust.position = Vector3(0.0, 0.22, 0.95)
+	_tread_dust.amount = 14
+	_tread_dust.lifetime = 0.72
+	_tread_dust.emitting = false
+	var pm2 := ParticleProcessMaterial.new()
+	pm2.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pm2.emission_box_extents = Vector3(0.65, 0.1, 0.25)
+	pm2.direction = Vector3(0, 0.45, 1)
+	pm2.spread = 32.0
+	pm2.initial_velocity_min = 0.8
+	pm2.initial_velocity_max = 1.9
+	pm2.gravity = Vector3(0, 0.55, 0)
+	pm2.scale_min = 0.45
+	pm2.scale_max = 1.15
+	pm2.color = Color(0.56, 0.46, 0.36, 0.36) if GameManager.map_id == GameManager.MapId.SCORCHED_BATTLEFIELD else Color(0.46, 0.46, 0.44, 0.28)
+	_tread_dust.process_material = pm2
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.85, 0.85)
+	var dmat := StandardMaterial3D.new()
+	dmat.albedo_texture = ExplosionFactory.get_smoke_texture()
+	dmat.vertex_color_use_as_albedo = true
+	dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dmat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	dmat.billboard_keep_scale = true
+	dmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	qm.material = dmat
+	_tread_dust.draw_pass_1 = qm
+	add_child(_tread_dust)
 
 
 func _build_ability_reticles() -> void:
@@ -400,6 +465,7 @@ func _mount_and_normalize_tank_glb(glb_path: String) -> void:
 	var raw_bb := _compute_local_aabb(_model_root, Transform3D.IDENTITY)
 	var scale_f := TARGET_TANK_WIDTH / maxf(0.1, raw_bb.size.x)
 	_model_root.scale = Vector3.ONE * scale_f
+	ExplosionFactory.apply_85_15_realism_pbr(_model_root)
 	holder.add_child(_model_root)
 
 	_turret_node = _model_root.find_child("Turret", true, false) as Node3D
@@ -474,8 +540,12 @@ func kick_recoil(amount: float = 1.0) -> void:
 	_recoil = minf(1.5, maxf(_recoil, amount))
 
 
+const MAX_KNOCKBACK_SPEED := 5.5
+const TANK_KNOCKBACK_MULT := 0.22
+
 func apply_knockback(impulse: Vector3) -> void:
-	_knock_vel += Vector3(impulse.x, 0.0, impulse.z)
+	var flat := Vector3(impulse.x, 0.0, impulse.z) * TANK_KNOCKBACK_MULT
+	_knock_vel = (_knock_vel + flat).limit_length(MAX_KNOCKBACK_SPEED)
 
 
 func apply_slow(factor: float, duration: float) -> void:
@@ -588,7 +658,7 @@ func _physics_process(delta: float) -> void:
 
 	_fire_cd = maxf(0.0, _fire_cd - delta)
 	_recoil = maxf(0.0, _recoil - delta * 2.5)
-	_knock_vel = _knock_vel.move_toward(Vector3.ZERO, 34.0 * delta)
+	_knock_vel = _knock_vel.move_toward(Vector3.ZERO, 48.0 * delta)
 	if _shield_timer > 0.0:
 		_shield_timer = maxf(0.0, _shield_timer - delta)
 		_update_shield_visual()
@@ -697,6 +767,8 @@ func _physics_process(delta: float) -> void:
 		velocity.y = 0.0
 		move_and_slide()
 		global_position.y = 0.0
+		if _tread_dust != null:
+			_tread_dust.emitting = (Vector2(velocity.x, velocity.z).length() > 1.6 and _alive)
 
 	if aim_vec.length() > 0.18:
 		var a := aim_vec.normalized()
@@ -764,11 +836,21 @@ func _fire_weapon(ammo_mode: String) -> void:
 			if kind == "breacher":
 				cd_mult = 1.2
 			match kind:
-				"ap": p_col = Color("#38bdf8")
-				"shrapnel": p_col = Color("#ef4444")
-				"thermite": p_col = Color("#f97316")
-				"breacher": p_col = Color("#eab308")
-				"ricochet": p_col = Color("#fde047")
+				"golden_ricochet": p_col = Color("#facc15")
+				"dragons_breath":  p_col = Color("#f97316")
+				"bunker_buster":   p_col = Color("#eab308"); cd_mult = 1.18
+				"shadow_kunai":    p_col = Color("#c084fc"); cd_mult = 0.72
+				"pulse_beam":      p_col = Color("#22d3ee"); cd_mult = 0.92
+				"skim_disc":       p_col = Color("#fde047")
+				"flak_airburst":   p_col = Color("#ef4444")
+				"isotope_shell":   p_col = Color("#84cc16")
+				"acid_glob":       p_col = Color("#4ade80")
+				"micro_rocket":    p_col = Color("#fb923c")
+				"ap":              p_col = Color("#38bdf8")
+				"shrapnel":        p_col = Color("#ef4444")
+				"thermite":        p_col = Color("#f97316")
+				"breacher":        p_col = Color("#eab308"); cd_mult = 1.2
+				"ricochet":        p_col = Color("#fde047")
 
 	_fire_cd = fire_cd_max * cd_mult
 	_recoil = 1.0
@@ -776,6 +858,27 @@ func _fire_weapon(ammo_mode: String) -> void:
 	if _muzzle_node != null:
 		spawn_pos = _muzzle_node.global_position
 		spawn_pos.y = maxf(0.60, spawn_pos.y)
+
+	# 3 bespoke instant/cone/salvo signature weapons
+	if kind == "pulse_beam":
+		_fire_pulse_beam(spawn_pos, _aim_dir, p_col)
+		play_caster_sfx("weapon_ap", -1.5, 1.28)
+		NetworkManager.queue_haptic(player_id, "fire")
+		return
+	elif kind == "dragons_breath":
+		_fire_dragons_breath(spawn_pos, _aim_dir)
+		play_caster_sfx("flamethrower_roar", -2.0, 1.15)
+		NetworkManager.queue_haptic(player_id, "fire")
+		return
+	elif kind == "micro_rocket":
+		for ang_deg in [-10.0, 10.0]:
+			var rdir: Vector3 = _aim_dir.rotated(Vector3.UP, deg_to_rad(float(ang_deg)))
+			var rk := PROJECTILE_SCENE.instantiate() as Projectile
+			get_tree().current_scene.add_child(rk)
+			rk.setup(spawn_pos + rdir * 0.25, rdir, proj_speed * 0.92, proj_dmg * 0.65, player_id, p_col, "micro_rocket")
+		play_caster_sfx("swarm_launch", -2.0, 1.22)
+		NetworkManager.queue_haptic(player_id, "fire")
+		return
 
 	var proj := PROJECTILE_SCENE.instantiate() as Projectile
 	get_tree().current_scene.add_child(proj)
@@ -785,6 +888,60 @@ func _fire_weapon(ammo_mode: String) -> void:
 	else:
 		AudioManager.play_weapon(kind)
 	NetworkManager.queue_haptic(player_id, "fire")
+
+
+func _fire_pulse_beam(origin: Vector3, dir: Vector3, col: Color) -> void:
+	## Spectre signature: crisp instant cyan rail-beam piercing 1 thin cover edge!
+	var beam_len := 16.0
+	var space := get_world_3d().direct_space_state
+	var end_pt := origin + dir * beam_len
+	var q_wall := PhysicsRayQueryParameters3D.create(origin, end_pt, 1)
+	var wall_hit := space.intersect_ray(q_wall)
+	if not wall_hit.is_empty():
+		end_pt = wall_hit.position
+	ExplosionFactory.spawn_lightning_arc(origin, end_pt, col, 0.16, 4)
+	ExplosionFactory.spawn_muzzle_ring(origin, dir, col)
+	ExplosionFactory.spawn_trail_puff(end_pt, col, 0.42, 0.22, true)
+	var max_dist := origin.distance_to(end_pt)
+	var is_coop := (GameManager.match_mode == GameManager.MatchMode.ZOMBIES)
+	for tn in get_tree().get_nodes_in_group("tanks"):
+		if tn is TankController and (tn as TankController).player_id != player_id and (tn as TankController).is_alive() and not is_coop:
+			var rel := (tn as Node3D).global_position - origin
+			rel.y = 0.0
+			var proj := rel.dot(dir)
+			if proj >= 0.0 and proj <= max_dist and (rel - dir * proj).length() <= 0.95:
+				(tn as TankController).take_damage(proj_dmg * 1.15, player_id)
+	for zn in get_tree().get_nodes_in_group("zombies"):
+		if zn is ZombieUnit and (zn as ZombieUnit).is_alive():
+			var zrel := (zn as Node3D).global_position - origin
+			zrel.y = 0.0
+			var zproj := zrel.dot(dir)
+			if zproj >= 0.0 and zproj <= max_dist and (zrel - dir * zproj).length() <= 0.95:
+				(zn as ZombieUnit).take_damage(proj_dmg * 1.25, player_id)
+	var pierced := 0
+	for dn in get_tree().get_nodes_in_group("destructibles"):
+		if dn is DestructibleProp and (dn as DestructibleProp).is_destructible and (dn as DestructibleProp).state != 2:
+			var drel := (dn as Node3D).global_position - origin
+			drel.y = 0.0
+			var dproj := drel.dot(dir)
+			if dproj >= 0.0 and dproj <= max_dist and (drel - dir * dproj).length() <= 1.1:
+				(dn as DestructibleProp).apply_damage(proj_dmg * 1.2, player_id)
+				pierced += 1
+				if pierced >= 2:
+					break
+
+
+func _fire_dragons_breath(origin: Vector3, dir: Vector3) -> void:
+	## Pyro signature: close-range roaring flame cone + brief burning ember patches!
+	var center := origin + dir * 2.8
+	ExplosionFactory.explode(center, 2.2, proj_dmg * 0.95, 5.0, player_id, Color("#f97316"), 1.5, 0.35, false)
+	for d_off in [2.1, 4.0]:
+		var dist_off: float = float(d_off)
+		var patch: Vector3 = Vector3(origin.x, 0.0, origin.z) + dir * dist_off
+		ExplosionFactory.spawn_hazard_zone(patch, 1.35, 2.4, 0.72, 1.0, Color("#f97316"), player_id, "fire")
+	for ang_deg in [-18.0, 0.0, 18.0]:
+		var fd: Vector3 = dir.rotated(Vector3.UP, deg_to_rad(float(ang_deg)))
+		ExplosionFactory.spawn_trail_puff(origin + fd * 1.6, Color("#fb923c"), 0.55, 0.28, true)
 
 
 func try_trigger_ability() -> void:

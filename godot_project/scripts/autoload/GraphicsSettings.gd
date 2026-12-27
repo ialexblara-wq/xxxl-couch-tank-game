@@ -76,91 +76,127 @@ func get_tier_spec(tier: int) -> Dictionary:
 		Tier.NO_LIGHTING:
 			return {
 				"shadows": false, "splits": DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS,
+				"blend_splits": false, "shadow_normal_bias": 2.0, "shadow_bias": 0.06,
 				"shadow_atlas": 1024, "shadow_quality": RenderingServer.SHADOW_QUALITY_HARD,
 				"shadow_blur": 0.0, "specular": 0.0,
 				"sun_energy": 0.72, "rim_energy": 0.42, "ambient_energy": 1.48,
-				"voxel_gi": false, "voxel_gi_high": false, "sdfgi": false,
-				"ssao": false, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_VERY_LOW,
-				"ssil": false, "ssil_quality": RenderingServer.ENV_SSIL_QUALITY_VERY_LOW,
+				"voxel_gi": false, "voxel_gi_high": false,
+				"sdfgi": false, "sdfgi_cascades": 4, "sdfgi_cell": 0.5, "sdfgi_energy": 1.0, "sdfgi_bounce": 0.5,
+				"ssao": false, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_VERY_LOW, "ssao_intensity": 0.0,
+				"ssil": false, "ssil_quality": RenderingServer.ENV_SSIL_QUALITY_VERY_LOW, "ssil_intensity": 0.0,
 				"ssr": false, "ssr_steps": 16,
-				"vol_fog": false, "vol_fog_density": 0.0,
+				"vol_fog": false, "vol_fog_density": 0.0, "vol_fog_aniso": 0.35, "vol_fog_ambient": 0.2,
 				"glow": false, "glow_intensity": 0.0, "glow_bloom": 0.0,
-				"tonemap": Environment.TONE_MAPPER_LINEAR,
+				"tonemap": Environment.TONE_MAPPER_LINEAR, "tonemap_white": 4.0,
+				"adjust": false, "contrast": 1.0, "saturation": 1.0,
+				"local_shadows_key": false, "local_shadows_all": false,
+				"refl_probe": false, "refl_live": false,
+				"msaa": Viewport.MSAA_DISABLED, "deband": false,
 				"max_dynamic_lights": 0,
 			}
 		Tier.LOW:
 			return {
 				"shadows": true, "splits": DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS,
+				"blend_splits": false, "shadow_normal_bias": 1.9, "shadow_bias": 0.05,
 				"shadow_atlas": 2048, "shadow_quality": RenderingServer.SHADOW_QUALITY_HARD,
 				"shadow_blur": 0.0, "specular": 0.65,
-				"sun_energy": 1.55, "rim_energy": 0.35, "ambient_energy": 0.68,
-				"voxel_gi": false, "voxel_gi_high": false, "sdfgi": false,
-				"ssao": false, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_VERY_LOW,
-				"ssil": false, "ssil_quality": RenderingServer.ENV_SSIL_QUALITY_VERY_LOW,
+				"sun_energy": 1.60, "rim_energy": 0.35, "ambient_energy": 0.65,
+				"voxel_gi": false, "voxel_gi_high": false,
+				"sdfgi": false, "sdfgi_cascades": 4, "sdfgi_cell": 0.5, "sdfgi_energy": 1.0, "sdfgi_bounce": 0.5,
+				"ssao": false, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_VERY_LOW, "ssao_intensity": 0.0,
+				"ssil": false, "ssil_quality": RenderingServer.ENV_SSIL_QUALITY_VERY_LOW, "ssil_intensity": 0.0,
 				"ssr": false, "ssr_steps": 16,
-				"vol_fog": false, "vol_fog_density": 0.0,
+				"vol_fog": false, "vol_fog_density": 0.0, "vol_fog_aniso": 0.4, "vol_fog_ambient": 0.2,
 				"glow": false, "glow_intensity": 0.0, "glow_bloom": 0.0,
-				"tonemap": Environment.TONE_MAPPER_LINEAR,
+				"tonemap": Environment.TONE_MAPPER_LINEAR, "tonemap_white": 4.5,
+				"adjust": false, "contrast": 1.0, "saturation": 1.0,
+				"local_shadows_key": false, "local_shadows_all": false,
+				"refl_probe": false, "refl_live": false,
+				"msaa": Viewport.MSAA_DISABLED, "deband": false,
 				"max_dynamic_lights": 2,
 			}
 		Tier.MEDIUM:
 			return {
 				"shadows": true, "splits": DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS,
+				"blend_splits": true, "shadow_normal_bias": 1.8, "shadow_bias": 0.045,
 				"shadow_atlas": 2048, "shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
 				"shadow_blur": 1.0, "specular": 0.90,
-				"sun_energy": 1.65, "rim_energy": 0.40, "ambient_energy": 0.62,
-				"voxel_gi": false, "voxel_gi_high": false, "sdfgi": false,
-				"ssao": true, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_LOW,
-				"ssil": false, "ssil_quality": RenderingServer.ENV_SSIL_QUALITY_VERY_LOW,
+				"sun_energy": 1.80, "rim_energy": 0.38, "ambient_energy": 0.55,
+				"voxel_gi": false, "voxel_gi_high": false,
+				"sdfgi": false, "sdfgi_cascades": 4, "sdfgi_cell": 0.5, "sdfgi_energy": 1.0, "sdfgi_bounce": 0.5,
+				"ssao": true, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_LOW, "ssao_intensity": 1.15,
+				"ssil": false, "ssil_quality": RenderingServer.ENV_SSIL_QUALITY_VERY_LOW, "ssil_intensity": 0.0,
 				"ssr": false, "ssr_steps": 16,
-				"vol_fog": false, "vol_fog_density": 0.0,
-				"glow": true, "glow_intensity": 0.24, "glow_bloom": 0.08,
-				"tonemap": Environment.TONE_MAPPER_ACES,
+				"vol_fog": false, "vol_fog_density": 0.0, "vol_fog_aniso": 0.45, "vol_fog_ambient": 0.25,
+				"glow": true, "glow_intensity": 0.22, "glow_bloom": 0.06,
+				"tonemap": Environment.TONE_MAPPER_ACES, "tonemap_white": 5.5,
+				"adjust": false, "contrast": 1.02, "saturation": 1.0,
+				"local_shadows_key": false, "local_shadows_all": false,
+				"refl_probe": true, "refl_live": false,
+				"msaa": Viewport.MSAA_2X, "deband": true,
 				"max_dynamic_lights": 4,
 			}
 		Tier.HIGH:
 			return {
 				"shadows": true, "splits": DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS,
+				"blend_splits": true, "shadow_normal_bias": 1.7, "shadow_bias": 0.04,
 				"shadow_atlas": 4096, "shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM,
-				"shadow_blur": 1.25, "specular": 1.0,
-				"sun_energy": 1.75, "rim_energy": 0.44, "ambient_energy": 0.56,
-				"voxel_gi": true, "voxel_gi_high": false, "sdfgi": false,
-				"ssao": true, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_MEDIUM,
-				"ssil": false, "ssil_quality": RenderingServer.ENV_SSIL_QUALITY_VERY_LOW,
+				"shadow_blur": 1.15, "specular": 1.0,
+				"sun_energy": 2.05, "rim_energy": 0.40, "ambient_energy": 0.46,
+				"voxel_gi": true, "voxel_gi_high": false,
+				"sdfgi": false, "sdfgi_cascades": 4, "sdfgi_cell": 0.42, "sdfgi_energy": 1.0, "sdfgi_bounce": 0.5,
+				"ssao": true, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_MEDIUM, "ssao_intensity": 1.75,
+				"ssil": false, "ssil_quality": RenderingServer.ENV_SSIL_QUALITY_VERY_LOW, "ssil_intensity": 0.0,
 				"ssr": false, "ssr_steps": 32,
-				"vol_fog": false, "vol_fog_density": 0.0,
-				"glow": true, "glow_intensity": 0.36, "glow_bloom": 0.14,
-				"tonemap": Environment.TONE_MAPPER_ACES,
+				"vol_fog": false, "vol_fog_density": 0.0, "vol_fog_aniso": 0.55, "vol_fog_ambient": 0.3,
+				"glow": true, "glow_intensity": 0.28, "glow_bloom": 0.10,
+				"tonemap": Environment.TONE_MAPPER_ACES, "tonemap_white": 6.0,
+				"adjust": true, "contrast": 1.05, "saturation": 1.02,
+				"local_shadows_key": false, "local_shadows_all": false,
+				"refl_probe": true, "refl_live": false,
+				"msaa": Viewport.MSAA_2X, "deband": true,
 				"max_dynamic_lights": 8,
 			}
 		Tier.ULTRA:
 			return {
 				"shadows": true, "splits": DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS,
-				"shadow_atlas": 4096, "shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_HIGH,
-				"shadow_blur": 1.45, "specular": 1.0,
-				"sun_energy": 1.82, "rim_energy": 0.48, "ambient_energy": 0.52,
-				"voxel_gi": true, "voxel_gi_high": true, "sdfgi": false,
-				"ssao": true, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_HIGH,
-				"ssil": true, "ssil_quality": RenderingServer.ENV_SSIL_QUALITY_MEDIUM,
-				"ssr": true, "ssr_steps": 32,
-				"vol_fog": true, "vol_fog_density": 0.004,
-				"glow": true, "glow_intensity": 0.44, "glow_bloom": 0.18,
-				"tonemap": Environment.TONE_MAPPER_ACES,
+				"blend_splits": true, "shadow_normal_bias": 1.55, "shadow_bias": 0.035,
+				"shadow_atlas": 8192, "shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_HIGH,
+				"shadow_blur": 1.35, "specular": 1.0,
+				"sun_energy": 2.30, "rim_energy": 0.34, "ambient_energy": 0.34,
+				"voxel_gi": true, "voxel_gi_high": true,
+				"sdfgi": true, "sdfgi_cascades": 4, "sdfgi_cell": 0.35, "sdfgi_energy": 1.15, "sdfgi_bounce": 0.62,
+				"ssao": true, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_HIGH, "ssao_intensity": 2.15,
+				"ssil": true, "ssil_quality": RenderingServer.ENV_SSIL_QUALITY_MEDIUM, "ssil_intensity": 1.10,
+				"ssr": true, "ssr_steps": 48,
+				"vol_fog": true, "vol_fog_density": 0.0048, "vol_fog_aniso": 0.66, "vol_fog_ambient": 0.42,
+				"glow": true, "glow_intensity": 0.34, "glow_bloom": 0.12,
+				"tonemap": Environment.TONE_MAPPER_ACES, "tonemap_white": 6.2,
+				"adjust": true, "contrast": 1.08, "saturation": 1.04,
+				"local_shadows_key": true, "local_shadows_all": false,
+				"refl_probe": true, "refl_live": false,
+				"msaa": Viewport.MSAA_2X, "deband": true,
 				"max_dynamic_lights": 12,
 			}
 		_: # Tier.PC_KILLER
 			return {
 				"shadows": true, "splits": DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS,
-				"shadow_atlas": 8192, "shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_ULTRA,
-				"shadow_blur": 1.65, "specular": 1.0,
-				"sun_energy": 1.92, "rim_energy": 0.54, "ambient_energy": 0.48,
-				"voxel_gi": true, "voxel_gi_high": true, "sdfgi": true,
-				"ssao": true, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_ULTRA,
-				"ssil": true, "ssil_quality": RenderingServer.ENV_SSIL_QUALITY_HIGH,
+				"blend_splits": true, "shadow_normal_bias": 1.40, "shadow_bias": 0.030,
+				"shadow_atlas": 16384, "shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_ULTRA,
+				"shadow_blur": 1.50, "specular": 1.0,
+				"sun_energy": 2.48, "rim_energy": 0.28, "ambient_energy": 0.26,
+				"voxel_gi": true, "voxel_gi_high": true,
+				"sdfgi": true, "sdfgi_cascades": 6, "sdfgi_cell": 0.22, "sdfgi_energy": 1.32, "sdfgi_bounce": 0.78,
+				"ssao": true, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_ULTRA, "ssao_intensity": 2.45,
+				"ssil": true, "ssil_quality": RenderingServer.ENV_SSIL_QUALITY_HIGH, "ssil_intensity": 1.35,
 				"ssr": true, "ssr_steps": 64,
-				"vol_fog": true, "vol_fog_density": 0.0085,
-				"glow": true, "glow_intensity": 0.62, "glow_bloom": 0.24,
-				"tonemap": Environment.TONE_MAPPER_ACES,
+				"vol_fog": true, "vol_fog_density": 0.0068, "vol_fog_aniso": 0.72, "vol_fog_ambient": 0.48,
+				"glow": true, "glow_intensity": 0.42, "glow_bloom": 0.16,
+				"tonemap": Environment.TONE_MAPPER_ACES, "tonemap_white": 6.6,
+				"adjust": true, "contrast": 1.11, "saturation": 1.06,
+				"local_shadows_key": true, "local_shadows_all": true,
+				"refl_probe": true, "refl_live": true,
+				"msaa": Viewport.MSAA_4X, "deband": true,
 				"max_dynamic_lights": 24,
 			}
 
@@ -172,13 +208,20 @@ func apply_current_settings() -> void:
 	# RenderingServer global shadow & GI quality controls
 	RenderingServer.directional_shadow_atlas_set_size(int(sp.shadow_atlas), true)
 	RenderingServer.directional_soft_shadow_filter_set_quality(int(sp.shadow_quality))
+	RenderingServer.positional_soft_shadow_filter_set_quality(int(sp.shadow_quality))
 	RenderingServer.voxel_gi_set_quality(
 		RenderingServer.VOXEL_GI_QUALITY_HIGH if bool(sp.voxel_gi_high) else RenderingServer.VOXEL_GI_QUALITY_LOW
 	)
 	RenderingServer.environment_set_ssao_quality(int(sp.ssao_quality), not bool(sp.ssao), 0.5, 2, 50.0, 300.0)
 	RenderingServer.environment_set_ssil_quality(int(sp.ssil_quality), not bool(sp.ssil), 0.5, 4, 50.0, 300.0)
 
-	# Apply to live arena WorldEnvironment, DirectionalLight3Ds, and any VoxelGI nodes
+	# Viewport MSAA & debanding polish
+	var vp: Viewport = get_viewport()
+	if vp != null:
+		vp.msaa_3d = int(sp.msaa)
+		vp.use_debanding = bool(sp.deband)
+
+	# Apply to live arena WorldEnvironment, DirectionalLight3Ds, local shadow lights, ReflectionProbe, and VoxelGI
 	for node in get_tree().get_nodes_in_group("graphics_env"):
 		if node is WorldEnvironment and (node as WorldEnvironment).environment != null:
 			_apply_to_environment((node as WorldEnvironment).environment, sp)
@@ -188,6 +231,9 @@ func apply_current_settings() -> void:
 			var sun := node as DirectionalLight3D
 			sun.shadow_enabled = bool(sp.shadows)
 			sun.directional_shadow_mode = int(sp.splits)
+			sun.directional_shadow_blend_splits = bool(sp.blend_splits)
+			sun.shadow_normal_bias = float(sp.shadow_normal_bias)
+			sun.shadow_bias = float(sp.shadow_bias)
 			sun.shadow_blur = float(sp.shadow_blur)
 			sun.light_specular = float(sp.specular)
 			sun.light_energy = float(sp.sun_energy)
@@ -198,6 +244,25 @@ func apply_current_settings() -> void:
 			rim.light_specular = float(sp.specular)
 			rim.light_energy = float(sp.rim_energy)
 
+	for node in get_tree().get_nodes_in_group("graphics_key_light"):
+		if node is Light3D:
+			(node as Light3D).shadow_enabled = bool(sp.local_shadows_key)
+
+	for node in get_tree().get_nodes_in_group("graphics_local_light"):
+		if node is Light3D:
+			(node as Light3D).shadow_enabled = bool(sp.local_shadows_all)
+
+	for node in get_tree().get_nodes_in_group("graphics_refl_probe"):
+		if node is ReflectionProbe:
+			var rp := node as ReflectionProbe
+			rp.visible = bool(sp.refl_probe)
+			if bool(sp.refl_live):
+				rp.update_mode = ReflectionProbe.UPDATE_ALWAYS
+				rp.enable_shadows = true
+			else:
+				rp.update_mode = ReflectionProbe.UPDATE_ONCE
+				rp.enable_shadows = false
+
 	for node in get_tree().get_nodes_in_group("graphics_voxel_gi"):
 		if node is VoxelGI:
 			(node as VoxelGI).visible = bool(sp.voxel_gi)
@@ -206,17 +271,42 @@ func apply_current_settings() -> void:
 func _apply_to_environment(env: Environment, sp: Dictionary) -> void:
 	env.ambient_light_energy = float(sp.ambient_energy)
 	env.tonemap_mode = int(sp.tonemap)
+	env.tonemap_white = float(sp.tonemap_white)
+	env.adjustment_enabled = bool(sp.adjust)
+	env.adjustment_contrast = float(sp.contrast)
+	env.adjustment_saturation = float(sp.saturation)
 	env.glow_enabled = bool(sp.glow)
 	env.glow_intensity = float(sp.glow_intensity)
 	env.glow_bloom = float(sp.glow_bloom)
+	env.glow_hdr_threshold = 0.95
 	env.ssao_enabled = bool(sp.ssao)
-	env.ssao_radius = 1.0
-	env.ssao_intensity = 1.65 if current_tier >= Tier.HIGH else 1.1
+	env.ssao_radius = 1.15
+	env.ssao_intensity = float(sp.ssao_intensity)
+	env.ssao_power = 1.35
 	env.ssil_enabled = bool(sp.ssil)
-	env.ssil_intensity = 0.85
+	env.ssil_radius = 4.5
+	env.ssil_intensity = float(sp.ssil_intensity)
 	env.ssr_enabled = bool(sp.ssr)
 	env.ssr_max_steps = int(sp.ssr_steps)
+	env.ssr_fade_in = 0.15
+	env.ssr_fade_out = 2.0
+	env.ssr_depth_tolerance = 0.25
 	env.volumetric_fog_enabled = bool(sp.vol_fog)
 	env.volumetric_fog_density = float(sp.vol_fog_density)
-	env.volumetric_fog_length = 72.0
+	env.volumetric_fog_length = 76.0
+	env.volumetric_fog_anisotropy = float(sp.vol_fog_aniso)
+	env.volumetric_fog_detail_spread = 1.6
+	env.volumetric_fog_ambient_inject = float(sp.vol_fog_ambient)
+	env.volumetric_fog_sky_affect = 0.32
+	env.volumetric_fog_temporal_reprojection_enabled = true
+	env.volumetric_fog_temporal_reprojection_amount = 0.90
+	# Real-time multi-bounce SDFGI global illumination (no bake required!)
 	env.sdfgi_enabled = bool(sp.sdfgi)
+	env.sdfgi_use_occlusion = true
+	env.sdfgi_read_sky_light = true
+	env.sdfgi_cascades = int(sp.sdfgi_cascades)
+	env.sdfgi_min_cell_size = float(sp.sdfgi_cell)
+	env.sdfgi_energy = float(sp.sdfgi_energy)
+	env.sdfgi_bounce_feedback = float(sp.sdfgi_bounce)
+	env.sdfgi_normal_bias = 1.1
+	env.sdfgi_probe_bias = 1.1

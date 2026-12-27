@@ -21,6 +21,149 @@ var _sphere_mesh: SphereMesh
 var _disc_mesh: CylinderMesh
 var _box_mesh: BoxMesh
 var _ripple_shader: Shader
+var _smoke_tex: Texture2D
+var _scorch_tex: Texture2D
+var _detail_alb_tex: Texture2D
+var _detail_nrm_tex: Texture2D
+var _contact_shadow_tex: Texture2D
+var _fire_ramp: GradientTexture1D
+var _smoke_ramp: GradientTexture1D
+
+
+func get_contact_shadow_texture() -> Texture2D:
+	if _contact_shadow_tex != null:
+		return _contact_shadow_tex
+	if ResourceLoader.exists("res://assets/textures/realism/fx_contact_shadow.png"):
+		_contact_shadow_tex = load("res://assets/textures/realism/fx_contact_shadow.png") as Texture2D
+		return _contact_shadow_tex
+	return null
+
+
+func _ensure_detail_textures() -> void:
+	if _detail_alb_tex == null and ResourceLoader.exists("res://assets/textures/realism/detail_grunge_albedo.png"):
+		_detail_alb_tex = load("res://assets/textures/realism/detail_grunge_albedo.png") as Texture2D
+	if _detail_nrm_tex == null and ResourceLoader.exists("res://assets/textures/realism/detail_surface_normal.png"):
+		_detail_nrm_tex = load("res://assets/textures/realism/detail_surface_normal.png") as Texture2D
+
+
+func get_smoke_texture() -> Texture2D:
+	if _smoke_tex != null:
+		return _smoke_tex
+	if ResourceLoader.exists("res://assets/textures/realism/fx_smoke_256.png"):
+		_smoke_tex = load("res://assets/textures/realism/fx_smoke_256.png") as Texture2D
+		return _smoke_tex
+	var sz := 128
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	for y in range(sz):
+		for x in range(sz):
+			var u := (float(x) / float(sz - 1)) * 2.0 - 1.0
+			var v := (float(y) / float(sz - 1)) * 2.0 - 1.0
+			var d := sqrt(u * u + v * v)
+			var w1 := sin(u * 4.3 + v * 3.1) * cos(v * 5.2 - u * 2.4)
+			var w2 := sin(u * 9.1 - v * 7.7) * 0.45
+			var w3 := cos(u * 15.3 + v * 12.6) * 0.22
+			var turb := clampf(0.5 + (w1 * 0.28 + w2 * 0.22 + w3 * 0.14), 0.1, 1.0)
+			var radial := clampf(1.0 - d, 0.0, 1.0)
+			var a := pow(radial, 1.55) * (0.48 + 0.52 * turb)
+			var shade := clampf(0.74 - v * 0.18 + (w1 * 0.12 + w2 * 0.08), 0.42, 1.0)
+			img.set_pixel(x, y, Color(shade, shade * 0.99, shade * 0.97, clampf(a, 0.0, 1.0)))
+	_smoke_tex = ImageTexture.create_from_image(img)
+	return _smoke_tex
+
+
+func get_scorch_texture() -> Texture2D:
+	if _scorch_tex != null:
+		return _scorch_tex
+	if ResourceLoader.exists("res://assets/textures/realism/fx_scorch_256.png"):
+		_scorch_tex = load("res://assets/textures/realism/fx_scorch_256.png") as Texture2D
+		return _scorch_tex
+	var sz := 128
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	for y in range(sz):
+		for x in range(sz):
+			var u := (float(x) / float(sz - 1)) * 2.0 - 1.0
+			var v := (float(y) / float(sz - 1)) * 2.0 - 1.0
+			var d := sqrt(u * u + v * v)
+			var ang := atan2(v, u)
+			var streaks := 0.5 + 0.5 * sin(ang * 11.0 + sin(ang * 5.0) * 1.4)
+			var grit := 0.5 + 0.5 * sin(u * 19.0 + v * 13.0) * cos(u * 7.0 - v * 23.0)
+			var edge := clampf(1.0 - (d / (0.68 + streaks * 0.28)), 0.0, 1.0)
+			var a := pow(edge, 1.45) * (0.62 + 0.38 * grit)
+			var core := clampf(1.0 - d * 2.2, 0.0, 1.0)
+			# Charred soot center with subtle warm dark-ash outer halo
+			var r := lerpf(0.14, 0.03, core)
+			var g := lerpf(0.12, 0.025, core)
+			var b := lerpf(0.11, 0.02, core)
+			img.set_pixel(x, y, Color(r, g, b, clampf(a, 0.0, 1.0)))
+	_scorch_tex = ImageTexture.create_from_image(img)
+	return _scorch_tex
+
+
+func _ensure_ramps() -> void:
+	if _fire_ramp != null:
+		return
+	var fg := Gradient.new()
+	fg.offsets = PackedFloat32Array([0.0, 0.14, 0.36, 0.62, 0.85, 1.0])
+	fg.colors = PackedColorArray([
+		Color(1.0, 0.98, 0.82, 0.95),  # white-hot core
+		Color(1.0, 0.72, 0.18, 0.92),  # bright amber
+		Color(0.95, 0.34, 0.06, 0.86), # fierce orange fire
+		Color(0.42, 0.12, 0.04, 0.72), # cooling ember red-soot
+		Color(0.12, 0.11, 0.10, 0.48), # heavy dark smoke
+		Color(0.08, 0.08, 0.08, 0.0),  # soft dissipate
+	])
+	_fire_ramp = GradientTexture1D.new()
+	_fire_ramp.gradient = fg
+
+	var sg := Gradient.new()
+	sg.offsets = PackedFloat32Array([0.0, 0.2, 0.72, 1.0])
+	sg.colors = PackedColorArray([
+		Color(0.32, 0.28, 0.24, 0.0),
+		Color(0.24, 0.22, 0.20, 0.68),
+		Color(0.15, 0.14, 0.14, 0.52),
+		Color(0.10, 0.10, 0.10, 0.0),
+	])
+	_smoke_ramp = GradientTexture1D.new()
+	_smoke_ramp.gradient = sg
+
+
+func apply_85_15_realism_pbr(node: Node) -> void:
+	## Full 85/15 grounded realism pass across EVERY tank, companion & prop .glb:
+	##  - Eliminates plastic specular sheen on painted armor, concrete, wood & dirt
+	##  - Injects seamless micro-weathering grunge albedo + hammered/pitted normal detail map
+	##    so close-ups and projector shots have rich real-world texture depth
+	##  - Preserves bare steel highlights, emissives, and alpha-cutout decals/fences
+	_ensure_detail_textures()
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for s_idx in range(mi.mesh.get_surface_count()):
+				var mat := mi.get_active_material(s_idx)
+				if mat is StandardMaterial3D:
+					var sm := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+					if sm.emission_enabled:
+						sm.emission_energy_multiplier = minf(sm.emission_energy_multiplier, 2.0)
+					elif sm.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR or sm.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA:
+						# Leave cutout signs / chain-link fences / glass clean
+						pass
+					else:
+						if sm.metallic >= 0.55:
+							sm.roughness = clampf(sm.roughness, 0.26, 0.46)
+							sm.metallic_specular = 0.78
+						else:
+							sm.roughness = maxf(sm.roughness, 0.68)
+							sm.metallic_specular = 0.22
+							var lum := sm.albedo_color.get_luminance()
+							sm.albedo_color = sm.albedo_color.lerp(Color(lum, lum, lum, sm.albedo_color.a), 0.16).darkened(0.08)
+						if _detail_alb_tex != null and _detail_nrm_tex != null:
+							sm.detail_enabled = true
+							sm.detail_albedo = _detail_alb_tex
+							sm.detail_normal = _detail_nrm_tex
+							sm.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MUL
+							sm.detail_uv_layer = BaseMaterial3D.DETAIL_UV_1
+					mi.set_surface_override_material(s_idx, sm)
+	for ch in node.get_children():
+		apply_85_15_realism_pbr(ch)
 
 
 func _ready() -> void:
@@ -201,7 +344,7 @@ func explode(
 				hit_any_tank = true
 			if knockback > 0.0 and not (is_coop and attacker_id > 0):
 				var push_dir := delta_v.normalized() if dist > 0.05 else Vector3.RIGHT
-				tank.apply_knockback(push_dir * knockback * falloff)
+				tank.apply_knockback(push_dir * knockback * falloff * 0.55)
 
 	for zn in get_tree().get_nodes_in_group("zombies"):
 		if not (zn is ZombieUnit):
@@ -253,13 +396,14 @@ func explode(
 		elif hit_any_tank or radius >= 2.2:
 			NetworkManager.queue_haptic(attacker_id, "explosion")
 
-	# 2. Directional camera shake + procedural explosion boom
+	# 2. Restrained camera shake only on real blasts (not tiny bullet sparks!)
 	if damage > 0.0 or radius >= 1.5:
 		AudioManager.play_explosion(radius)
-	var cam := get_viewport().get_camera_3d()
-	if cam != null and cam.has_method("add_shake"):
-		var sdir := Vector3(randf_range(-1.0, 1.0), 0.0, randf_range(-1.0, 1.0)).normalized()
-		cam.add_shake(clampf(radius * 0.14 * shake_scale, 0.10, 1.15), sdir)
+	if damage > 0.0 or radius >= 1.6:
+		var cam := get_viewport().get_camera_3d()
+		if cam != null and cam.has_method("add_shake"):
+			var sdir := Vector3(randf_range(-1.0, 1.0), 0.0, randf_range(-1.0, 1.0)).normalized()
+			cam.add_shake(clampf(radius * 0.045 * shake_scale, 0.04, 0.36), sdir)
 
 	var pscale := get_particle_scale()
 	var fx := Node3D.new()
@@ -321,50 +465,105 @@ func explode(
 		rtw.tween_property(ripple, "scale", Vector3(radius * 1.45, 1.0, radius * 1.45), 0.44).set_ease(Tween.EASE_OUT)
 		rtw.tween_method(func(a: float): shmat.set_shader_parameter("alpha_val", a), 0.58, 0.0, 0.44)
 
-	if radius >= 1.5 and pscale >= 0.6:
-		var puff_count := 2 if pscale < 1.0 else 4
-		for i in range(puff_count):
-			var puff := MeshInstance3D.new()
-			puff.mesh = _sphere_mesh
-			var pang := i * TAU / float(puff_count) + randf_range(-0.3, 0.3)
-			puff.position = Vector3(cos(pang) * radius * 0.22, 0.15, sin(pang) * radius * 0.22)
-			puff.scale = Vector3.ONE * randf_range(0.32, 0.52)
-			var pmat := StandardMaterial3D.new()
-			pmat.albedo_color = Color(0.24, 0.22, 0.20, 0.78)
-			pmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			pmat.roughness = 0.94
-			puff.material_override = pmat
-			fx.add_child(puff)
-			var ptw := puff.create_tween()
-			ptw.set_parallel(true)
-			ptw.tween_property(puff, "position", puff.position + Vector3(cos(pang) * radius * 0.45, randf_range(1.2, 2.5), sin(pang) * radius * 0.45), 0.62).set_ease(Tween.EASE_OUT)
-			ptw.tween_property(puff, "scale", Vector3.ONE * randf_range(0.75, 1.15), 0.55)
-			ptw.tween_property(pmat, "albedo_color:a", 0.0, 0.65)
+	if radius >= 1.2 and pscale >= 0.45:
+		_ensure_ramps()
+		var smoke_t := get_smoke_texture()
+		# Layer 2B: Real fiery billowing fireball plume (white-hot -> orange -> dark soot!)
+		var fire_p := GPUParticles3D.new()
+		fire_p.emitting = true
+		fire_p.one_shot = true
+		fire_p.explosiveness = 0.88
+		fire_p.amount = maxi(8, int(clampf(radius * 7.0, 10, 30) * pscale))
+		fire_p.lifetime = clampf(0.55 + radius * 0.12, 0.55, 1.35)
+		var fpm := ParticleProcessMaterial.new()
+		fpm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+		fpm.emission_sphere_radius = clampf(radius * 0.26, 0.25, 1.1)
+		fpm.direction = Vector3(0, 1, 0)
+		fpm.spread = 58.0
+		fpm.initial_velocity_min = 1.6 + radius * 0.35
+		fpm.initial_velocity_max = 3.8 + radius * 0.85
+		fpm.gravity = Vector3(0, 1.9, 0)
+		fpm.damping_min = 2.6
+		fpm.damping_max = 4.2
+		fpm.scale_min = clampf(radius * 0.42, 0.55, 1.9)
+		fpm.scale_max = clampf(radius * 0.78, 0.95, 2.8)
+		fpm.angle_min = -180.0
+		fpm.angle_max = 180.0
+		fpm.angular_velocity_min = -55.0
+		fpm.angular_velocity_max = 55.0
+		fpm.color_ramp = _fire_ramp
+		fire_p.process_material = fpm
+		var fp_mat := StandardMaterial3D.new()
+		fp_mat.albedo_texture = smoke_t
+		fp_mat.vertex_color_use_as_albedo = true
+		fp_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		fp_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		fp_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		fp_mat.billboard_keep_scale = true
+		fp_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		var fp_quad := QuadMesh.new()
+		fp_quad.size = Vector2(1.4, 1.4)
+		fp_quad.material = fp_mat
+		fire_p.draw_pass_1 = fp_quad
+		fx.add_child(fire_p)
 
-	# Layer 3: Gravity-affected glowing sparks/debris chunks
+		# Layer 2C: Lingering heavy dark charcoal smoke column
+		var smk_p := GPUParticles3D.new()
+		smk_p.emitting = true
+		smk_p.one_shot = true
+		smk_p.explosiveness = 0.72
+		smk_p.amount = maxi(6, int(clampf(radius * 6.0, 8, 24) * pscale))
+		smk_p.lifetime = clampf(1.25 + radius * 0.22, 1.2, 2.4)
+		var spm := ParticleProcessMaterial.new()
+		spm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+		spm.emission_sphere_radius = clampf(radius * 0.36, 0.3, 1.3)
+		spm.direction = Vector3(0.12, 1, 0.06)
+		spm.spread = 46.0
+		spm.initial_velocity_min = 1.4 + radius * 0.25
+		spm.initial_velocity_max = 3.2 + radius * 0.55
+		spm.gravity = Vector3(0.25, 1.2, 0.1)
+		spm.damping_min = 1.2
+		spm.damping_max = 2.4
+		spm.scale_min = clampf(radius * 0.52, 0.75, 2.4)
+		spm.scale_max = clampf(radius * 0.96, 1.3, 3.6)
+		spm.angle_min = -180.0
+		spm.angle_max = 180.0
+		spm.angular_velocity_min = -28.0
+		spm.angular_velocity_max = 28.0
+		spm.color_ramp = _smoke_ramp
+		smk_p.process_material = spm
+		var sp_mat := fp_mat.duplicate() as StandardMaterial3D
+		var sp_quad := QuadMesh.new()
+		sp_quad.size = Vector2(1.5, 1.5)
+		sp_quad.material = sp_mat
+		smk_p.draw_pass_1 = sp_quad
+		fx.add_child(smk_p)
+
+	# Layer 3: Velocity-stretched incandescent sparks/embers (realistic hot shrapnel!)
 	var sparks := GPUParticles3D.new()
 	sparks.emitting = true
 	sparks.one_shot = true
-	sparks.explosiveness = 0.95
-	sparks.amount = maxi(6, int(clampf(radius * 8.0, 10, 36) * pscale))
-	sparks.lifetime = 0.62
+	sparks.explosiveness = 0.96
+	sparks.amount = maxi(8, int(clampf(radius * 10.0, 12, 42) * pscale))
+	sparks.lifetime = 0.72
 	var pm := ParticleProcessMaterial.new()
+	pm.particle_flag_align_y = true
 	pm.direction = Vector3(0, 1, 0)
-	pm.spread = 68.0
-	pm.initial_velocity_min = 4.0 + radius * 0.6
-	pm.initial_velocity_max = 8.5 + radius * 1.5
-	pm.gravity = Vector3(0, -19.0, 0)
-	pm.scale_min = 0.08
-	pm.scale_max = 0.20
-	pm.color = tint.lightened(0.28)
+	pm.spread = 66.0
+	pm.initial_velocity_min = 6.0 + radius * 0.8
+	pm.initial_velocity_max = 12.5 + radius * 2.0
+	pm.gravity = Vector3(0, -21.0, 0)
+	pm.scale_min = 0.05
+	pm.scale_max = 0.11
+	pm.color = tint.lightened(0.32)
 	sparks.process_material = pm
 	var sm := BoxMesh.new()
-	sm.size = Vector3.ONE
+	sm.size = Vector3(0.45, 3.8, 0.45)
 	var smat := StandardMaterial3D.new()
-	smat.albedo_color = tint.lightened(0.35)
+	smat.albedo_color = Color(1.0, 0.90, 0.65)
 	smat.emission_enabled = true
-	smat.emission = tint
-	smat.emission_energy_multiplier = 2.8
+	smat.emission = tint.lightened(0.18)
+	smat.emission_energy_multiplier = 3.6
 	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	sm.material = smat
 	sparks.draw_pass_1 = sm
@@ -378,7 +577,7 @@ func explode(
 	tw.tween_property(rmat, "albedo_color:a", 0.0, 0.38)
 	if light != null:
 		tw.tween_property(light, "light_energy", 0.0, 0.34)
-	tw.chain().tween_interval(0.45)
+	tw.chain().tween_interval(2.1)
 	tw.chain().tween_callback(func():
 		if light != null:
 			_active_lights.erase(light)
@@ -387,10 +586,180 @@ func explode(
 	)
 
 	if spawn_scorch:
-		add_scorch_stain(ground_pos, radius * 0.75, Color(0.08, 0.07, 0.06, 0.64))
+		add_scorch_stain(ground_pos, radius * 0.95, Color(0.10, 0.09, 0.08, 0.82))
 
 
-func add_scorch_stain(pos: Vector3, rad: float, tint: Color = Color(0.08, 0.07, 0.06, 0.64)) -> void:
+func spawn_nuke_mushroom_cloud(pos: Vector3) -> void:
+	## Realistic multi-layered nuclear mushroom cloud (85/15 realism):
+	##  - Blinding thermal dome flash + high-range amber light
+	##  - Ground-hugging radial dust shockwave (Mach stem skirt)
+	##  - Towering churning fire-and-smoke column stem
+	##  - Rolling toroidal cap glowing fiery orange inside, cooling to heavy charcoal soot outside
+	##  - Crisp white Wilson condensation collar ring & drifting fallout ash embers
+	_ensure_ramps()
+	var fx_root := _ensure_fx_root()
+	var smoke_t := get_smoke_texture()
+	var pscale := get_particle_scale()
+
+	var holder := Node3D.new()
+	holder.name = "NukeMushroomCloud"
+	holder.position = Vector3(pos.x, 0.05, pos.z)
+	fx_root.add_child(holder)
+
+	# 1. Ground thermal dome flash + lingering amber glow light
+	var dome := MeshInstance3D.new()
+	dome.mesh = _sphere_mesh
+	dome.scale = Vector3.ONE * 0.9
+	var dmat := StandardMaterial3D.new()
+	dmat.albedo_color = Color(1.0, 0.95, 0.78, 0.96)
+	dmat.emission_enabled = true
+	dmat.emission = Color("#ffaa33")
+	dmat.emission_energy_multiplier = 5.5
+	dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dome.material_override = dmat
+	holder.add_child(dome)
+
+	var nlight := OmniLight3D.new()
+	nlight.position = Vector3(0.0, 3.8, 0.0)
+	nlight.light_color = Color("#ff8828")
+	nlight.light_energy = 16.0
+	nlight.omni_range = 24.0
+	holder.add_child(nlight)
+
+	# 2. Shared unshaded billboarded cloud material
+	var cloud_mat := StandardMaterial3D.new()
+	cloud_mat.albedo_texture = smoke_t
+	cloud_mat.vertex_color_use_as_albedo = true
+	cloud_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	cloud_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cloud_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	cloud_mat.billboard_keep_scale = true
+	cloud_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+
+	# 3. Ground dust Mach-stem shock skirt rushing outward across arena
+	var skirt := GPUParticles3D.new()
+	skirt.emitting = true
+	skirt.one_shot = true
+	skirt.explosiveness = 0.85
+	skirt.amount = maxi(20, int(44 * pscale))
+	skirt.lifetime = 2.8
+	var sk_pm := ParticleProcessMaterial.new()
+	sk_pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+	sk_pm.emission_ring_axis = Vector3(0, 1, 0)
+	sk_pm.emission_ring_radius = 1.6
+	sk_pm.emission_ring_inner_radius = 0.8
+	sk_pm.emission_ring_height = 0.4
+	sk_pm.direction = Vector3(0, 0.14, 0)
+	sk_pm.spread = 88.0
+	sk_pm.initial_velocity_min = 4.6
+	sk_pm.initial_velocity_max = 7.8
+	sk_pm.gravity = Vector3(0, 0.4, 0)
+	sk_pm.damping_min = 1.6
+	sk_pm.damping_max = 2.6
+	sk_pm.scale_min = 1.6
+	sk_pm.scale_max = 3.2
+	sk_pm.angle_min = -180.0
+	sk_pm.angle_max = 180.0
+	sk_pm.color_ramp = _smoke_ramp
+	skirt.process_material = sk_pm
+	var sk_q := QuadMesh.new()
+	sk_q.size = Vector2(2.0, 2.0)
+	sk_q.material = cloud_mat
+	skirt.draw_pass_1 = sk_q
+	holder.add_child(skirt)
+
+	# 4. Towering rising column stem (fiery base -> dark boiling smoke!)
+	var stem := GPUParticles3D.new()
+	stem.emitting = true
+	stem.one_shot = true
+	stem.explosiveness = 0.35
+	stem.amount = maxi(24, int(52 * pscale))
+	stem.lifetime = 3.4
+	var st_pm := ParticleProcessMaterial.new()
+	st_pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	st_pm.emission_sphere_radius = 1.05
+	st_pm.direction = Vector3(0, 1, 0)
+	st_pm.spread = 14.0
+	st_pm.initial_velocity_min = 3.8
+	st_pm.initial_velocity_max = 6.2
+	st_pm.gravity = Vector3(0, 1.35, 0)
+	st_pm.damping_min = 0.55
+	st_pm.damping_max = 1.15
+	st_pm.scale_min = 1.4
+	st_pm.scale_max = 2.7
+	st_pm.angle_min = -180.0
+	st_pm.angle_max = 180.0
+	st_pm.angular_velocity_min = -28.0
+	st_pm.angular_velocity_max = 28.0
+	st_pm.color_ramp = _fire_ramp
+	stem.process_material = st_pm
+	var st_q := QuadMesh.new()
+	st_q.size = Vector2(2.0, 2.0)
+	st_q.material = cloud_mat
+	stem.draw_pass_1 = st_q
+	holder.add_child(stem)
+
+	# 5. Massive churning toroidal mushroom cap! (rises up at y=6.2 then rolls wide)
+	var cap := GPUParticles3D.new()
+	cap.position = Vector3(0.0, 5.2, 0.0)
+	cap.emitting = true
+	cap.one_shot = true
+	cap.explosiveness = 0.62
+	cap.amount = maxi(36, int(76 * pscale))
+	cap.lifetime = 4.2
+	var cp_pm := ParticleProcessMaterial.new()
+	cp_pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+	cp_pm.emission_ring_axis = Vector3(0, 1, 0)
+	cp_pm.emission_ring_radius = 2.6
+	cp_pm.emission_ring_inner_radius = 0.5
+	cp_pm.emission_ring_height = 1.3
+	cp_pm.direction = Vector3(0, 0.65, 0)
+	cp_pm.spread = 82.0
+	cp_pm.initial_velocity_min = 1.8
+	cp_pm.initial_velocity_max = 3.9
+	cp_pm.gravity = Vector3(0, 0.85, 0)
+	cp_pm.damping_min = 0.85
+	cp_pm.damping_max = 1.45
+	cp_pm.scale_min = 2.2
+	cp_pm.scale_max = 4.1
+	cp_pm.angle_min = -180.0
+	cp_pm.angle_max = 180.0
+	cp_pm.angular_velocity_min = -32.0
+	cp_pm.angular_velocity_max = 32.0
+	cp_pm.color_ramp = _fire_ramp
+	cap.process_material = cp_pm
+	var cp_q := QuadMesh.new()
+	cp_q.size = Vector2(2.3, 2.3)
+	cp_q.material = cloud_mat
+	cap.draw_pass_1 = cp_q
+	holder.add_child(cap)
+
+	# 6. Wilson white condensation shock collar ring around upper stem
+	var collar := MeshInstance3D.new()
+	collar.mesh = _ring_mesh
+	collar.position = Vector3(0.0, 3.8, 0.0)
+	collar.scale = Vector3(1.4, 0.35, 1.4)
+	var cmat := StandardMaterial3D.new()
+	cmat.albedo_color = Color(0.95, 0.96, 0.98, 0.62)
+	cmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	collar.material_override = cmat
+	holder.add_child(collar)
+
+	var tw := holder.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(dome, "scale", Vector3(4.6, 3.6, 4.6), 0.55).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	tw.tween_property(dmat, "albedo_color:a", 0.0, 0.72)
+	tw.tween_property(nlight, "light_energy", 0.0, 2.4)
+	tw.tween_property(collar, "scale", Vector3(4.8, 0.52, 4.8), 1.45).set_ease(Tween.EASE_OUT)
+	tw.tween_property(cmat, "albedo_color:a", 0.0, 1.55)
+	tw.tween_property(cap, "position:y", 7.8, 2.8).set_ease(Tween.EASE_OUT)
+	tw.chain().tween_interval(3.0)
+	tw.chain().tween_callback(holder.queue_free)
+
+
+func add_scorch_stain(pos: Vector3, rad: float, tint: Color = Color(0.08, 0.07, 0.06, 0.72)) -> void:
 	var root := _ensure_fx_root()
 	var max_decals := get_max_scorch_decals()
 	while _scorch_pool.size() >= max_decals:
@@ -399,14 +768,17 @@ func add_scorch_stain(pos: Vector3, rad: float, tint: Color = Color(0.08, 0.07, 
 			old.queue_free()
 
 	var sc := MeshInstance3D.new()
-	sc.mesh = _disc_mesh
-	sc.position = Vector3(pos.x, 0.022, pos.z)
-	sc.scale = Vector3(rad, 0.2, rad)
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(rad * 2.1, rad * 2.1)
+	sc.mesh = pm
+	sc.position = Vector3(pos.x, 0.024, pos.z)
+	sc.rotation_degrees = Vector3(0.0, randf_range(0.0, 360.0), 0.0)
 	sc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = get_scorch_texture()
 	mat.albedo_color = tint
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.roughness = 0.96
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	sc.material_override = mat
 	root.add_child(sc)
 	_scorch_pool.append(sc)

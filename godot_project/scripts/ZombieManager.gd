@@ -192,8 +192,8 @@ func buy_and_place(player_id: int, item_id: String, world_pos: Vector3, yaw_deg:
 		var sb := DestructibleProp.new()
 		sb.prop_id = "sandbag_barricade"
 		sb.is_destructible = true
-		sb.enable_regen = false  # Player-bought sandbags stay destroyed until repurchased
-		sb.max_hp = 5.0
+		sb.enable_regen = true
+		sb.max_hp = 20.0
 		sb.collider_size = Vector3(2.0, 0.72, 0.65)
 		sb.collider_offset = Vector3(0.0, 0.36, 0.0)
 		sb.position = pos

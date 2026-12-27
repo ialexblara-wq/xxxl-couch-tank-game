@@ -299,6 +299,7 @@ func _apply_tier(new_key: String, with_fx: bool) -> void:
 		var sc := load(glb_path) as PackedScene
 		if sc != null:
 			_model_root = sc.instantiate() as Node3D
+			ExplosionFactory.apply_85_15_realism_pbr(_model_root)
 			_model_holder.add_child(_model_root)
 			_turret_node = _find_node_recursive(_model_root, "Turret")
 			_barrel_node = _find_node_recursive(_model_root, "Barrel")

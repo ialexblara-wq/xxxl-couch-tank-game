@@ -1021,11 +1021,21 @@
     if (!phoneSfxOn) return;
     switch (name) {
       case 'fire_standard': beep(180, 0.14, 0.16, 'triangle', 52); noiseBurst(0.11, 0.08); break;
-      case 'fire_ap': beep(880, 0.10, 0.12, 'sawtooth', 190); noiseBurst(0.08, 0.08); break;
-      case 'fire_shrapnel': beep(520, 0.08, 0.11, 'square', 120); setTimeout(() => beep(420, 0.08, 0.09, 'square', 100), 45); break;
-      case 'fire_thermite': noiseBurst(0.24, 0.12); beep(320, 0.16, 0.06, 'sawtooth', 160); break;
-      case 'fire_breacher': beep(135, 0.28, 0.22, 'triangle', 34); noiseBurst(0.18, 0.14); break;
-      case 'fire_ricochet': beep(1240, 0.16, 0.10, 'sine', 1780); break;
+      case 'fire_ap':
+      case 'fire_pulse_beam':
+      case 'fire_shadow_kunai': beep(880, 0.10, 0.12, 'sawtooth', 190); noiseBurst(0.08, 0.08); break;
+      case 'fire_shrapnel':
+      case 'fire_flak_airburst': beep(520, 0.08, 0.11, 'square', 120); setTimeout(() => beep(420, 0.08, 0.09, 'square', 100), 45); break;
+      case 'fire_thermite':
+      case 'fire_isotope_shell': noiseBurst(0.24, 0.12); beep(320, 0.16, 0.06, 'sawtooth', 160); break;
+      case 'fire_acid_glob': noiseBurst(0.18, 0.10); beep(380, 0.14, 0.06, 'triangle', 220); break;
+      case 'fire_dragons_breath': noiseBurst(0.26, 0.13); break;
+      case 'fire_breacher':
+      case 'fire_bunker_buster': beep(135, 0.28, 0.22, 'triangle', 34); noiseBurst(0.18, 0.14); break;
+      case 'fire_ricochet':
+      case 'fire_skim_disc':
+      case 'fire_golden_ricochet': beep(1240, 0.16, 0.10, 'sine', 1780); break;
+      case 'fire_micro_rocket': for (let i = 0; i < 2; i++) setTimeout(() => noiseBurst(0.09, 0.09), i * 60); break;
       case 'revolver_fan': beep(620, 0.09, 0.14, 'sawtooth', 140); noiseBurst(0.07, 0.10); break;
       case 'flamethrower_roar': noiseBurst(0.28, 0.13); break;
       case 'sawblade_whirr': beep(420, 0.20, 0.10, 'sawtooth', 880); break;

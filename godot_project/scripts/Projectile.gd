@@ -10,7 +10,15 @@ const PROJ_ASSET_MAP := {
 	"shrapnel":  "res://assets/projectiles/proj_shrapnel_cluster.glb",
 	"thermite":  "res://assets/projectiles/proj_thermite_canister.glb",
 	"breacher":  "res://assets/projectiles/proj_breacher_heavy.glb",
-	"ricochet":  "res://assets/projectiles/proj_ricochet_disc.glb",
+	"ricochet":        "res://assets/projectiles/proj_ricochet_disc.glb",
+	"golden_ricochet": "res://assets/projectiles/golden_revolver_slug.glb",
+	"bunker_buster":   "res://assets/projectiles/proj_breacher_heavy.glb",
+	"shadow_kunai":    "res://assets/projectiles/prop_shuriken_giant.glb",
+	"skim_disc":       "res://assets/projectiles/proj_ricochet_disc.glb",
+	"flak_airburst":   "res://assets/projectiles/proj_shrapnel_cluster.glb",
+	"isotope_shell":   "res://assets/projectiles/proj_thermite_canister.glb",
+	"acid_glob":       "res://assets/projectiles/prop_acid_glob_pod.glb",
+	"micro_rocket":    "res://assets/projectiles/proj_air_volley_missile.glb",
 	"dynamite":  "res://assets/projectiles/prop_dynamite_bundle.glb",
 	"slug":      "res://assets/projectiles/prop_revolver_cylinder_slug.glb",
 	"shuriken":  "res://assets/projectiles/prop_shuriken_giant.glb",
@@ -44,6 +52,7 @@ var max_life := 2.6
 var pierce_cover_left := 0
 var pierce_tanks := false
 var bounces_left := 0
+var bounce_mult := 1.22
 var blast_radius := 0.0
 var cover_mult := 1.0
 var knockback := 4.5
@@ -150,6 +159,46 @@ func _configure_kind() -> void:
 			bounces_left = 3
 			spin_speed = 14.0
 			visual_scale = 1.25
+		"golden_ricochet":
+			speed *= 1.28
+			bounces_left = 1
+			bounce_mult = 1.25
+			knockback = 5.0
+			visual_scale = 1.18
+		"bunker_buster":
+			speed *= 0.84
+			blast_radius = 2.8
+			cover_mult = 2.5
+			knockback = 7.0
+			visual_scale = 1.32
+		"shadow_kunai":
+			speed *= 1.38
+			pierce_cover_left = 1
+			spin_speed = 26.0
+			visual_scale = 0.82
+		"skim_disc":
+			bounces_left = 2
+			bounce_mult = 1.20
+			spin_speed = 18.0
+			visual_scale = 1.28
+		"flak_airburst":
+			blast_radius = 1.6
+			visual_scale = 1.16
+		"isotope_shell":
+			speed *= 0.92
+			blast_radius = 1.5
+			visual_scale = 1.14
+		"acid_glob":
+			speed *= 0.90
+			blast_radius = 2.1
+			visual_scale = 1.18
+		"micro_rocket":
+			homing_enabled = true
+			blast_radius = 1.6
+			cover_mult = 1.2
+			knockback = 4.5
+			life = 2.0
+			visual_scale = 0.78
 		"shuriken":
 			pierce_tanks = true
 			pierce_cover_left = 2
@@ -277,17 +326,19 @@ func _physics_process(delta: float) -> void:
 	if _trail_accum >= t_step:
 		_trail_accum = 0.0
 		match kind:
-			"golden_slug", "fan_slug":
+			"golden_slug", "fan_slug", "golden_ricochet":
 				ExplosionFactory.spawn_trail_puff(global_position, Color("#facc15"), 0.18, 0.24, true)
-			"boomerang", "sawblade":
+			"boomerang", "sawblade", "skim_disc":
 				ExplosionFactory.spawn_trail_puff(global_position, Color("#f97316"), 0.26, 0.22, true)
-			"micro_missile", "missile":
+			"shadow_kunai":
+				ExplosionFactory.spawn_trail_puff(global_position, Color("#c084fc"), 0.20, 0.20, true)
+			"micro_missile", "missile", "micro_rocket":
 				ExplosionFactory.spawn_trail_puff(global_position, Color(0.92, 0.94, 0.96, 0.68), 0.20, 0.36, false)
 			"cluster_mortar", "mortar":
 				ExplosionFactory.spawn_trail_puff(global_position, Color(0.86, 0.72, 0.45, 0.62), 0.24, 0.34, false)
-			"mini_nuke", "nuke":
-				ExplosionFactory.spawn_trail_puff(global_position, Color("#84cc16"), 0.32, 0.42, true)
-			"acid_canister", "sludge":
+			"mini_nuke", "nuke", "isotope_shell":
+				ExplosionFactory.spawn_trail_puff(global_position, Color("#84cc16"), 0.26, 0.36, true)
+			"acid_canister", "sludge", "acid_glob":
 				ExplosionFactory.spawn_trail_puff(global_position, Color("#4ade80"), 0.20, 0.30, true)
 			"rail":
 				ExplosionFactory.spawn_trail_puff(global_position, Color("#22d3ee"), 0.28, 0.28, true)
@@ -323,7 +374,7 @@ func _physics_process(delta: float) -> void:
 		return
 
 	if life <= 0.0:
-		if kind == "shrapnel":
+		if kind == "shrapnel" or kind == "flak_airburst":
 			_spawn_shrapnel_cone(direction)
 		queue_free()
 		return
@@ -358,7 +409,7 @@ func _physics_process(delta: float) -> void:
 				n = n.normalized()
 				direction = direction.bounce(n).normalized()
 				bounces_left -= 1
-				damage *= 1.22
+				damage *= bounce_mult
 				look_at(global_position + direction, Vector3.UP)
 				global_position = hit.position + n * 0.25
 				AudioManager.play("weapon_ricochet", -2.0, randf_range(0.95, 1.25))
@@ -444,6 +495,10 @@ func _on_body_entered(body: Node) -> void:
 			return
 		_hit_ids[key] = true
 		tank.take_damage(damage, owner_player_id)
+		if kind == "shadow_kunai":
+			tank.apply_slow(0.68, 1.4)
+		elif kind == "acid_glob":
+			tank.apply_slow(0.62, 2.0)
 		if is_boomerang and _returning and yank_on_return and _owner_node != null and is_instance_valid(_owner_node):
 			var pull := _owner_node.global_position - tank.global_position
 			pull.y = 0.0
@@ -483,16 +538,21 @@ func _on_body_entered(body: Node) -> void:
 
 func _trigger_special_on_impact() -> void:
 	match kind:
-		"shrapnel":
+		"shrapnel", "flak_airburst":
 			_spawn_shrapnel_cone(-direction)
 			ExplosionFactory.explode(global_position, 1.4, 0.35, 3.0, owner_player_id, Color("#f87171"), 0.8, 0.45, false)
 		"thermite":
 			ExplosionFactory.explode(global_position, 1.2, 0.25, 2.0, owner_player_id, Color("#f97316"), 0.8, 0.35, true)
 			ExplosionFactory.spawn_hazard_zone(global_position, 1.9, 2.8, 1.15, 0.90, Color("#f97316"), owner_player_id, "fire")
-		"breacher":
+		"isotope_shell":
+			ExplosionFactory.explode(global_position, 1.5, 0.35, 2.5, owner_player_id, Color("#84cc16"), 1.0, 0.45, true)
+			ExplosionFactory.spawn_hazard_zone(global_position, 2.1, 3.0, 0.80, 0.68, Color("#84cc16"), owner_player_id, "rad")
+		"breacher", "bunker_buster":
 			ExplosionFactory.explode(global_position, blast_radius, damage * 0.9, knockback, owner_player_id, Color("#eab308"), cover_mult, 1.1, true)
-		"acid", "sludge":
-			ExplosionFactory.spawn_hazard_zone(global_position, 2.1, 3.4, 1.15, 0.58, Color("#4ade80"), owner_player_id, "acid")
+		"acid", "sludge", "acid_glob":
+			ExplosionFactory.spawn_hazard_zone(global_position, 2.1, 3.0, 0.95, 0.62, Color("#4ade80"), owner_player_id, "acid")
+		"micro_rocket":
+			ExplosionFactory.explode(global_position, blast_radius, damage * 0.55, knockback, owner_player_id, Color("#fb923c"), cover_mult, 0.55, false)
 		"slug", "golden_slug":
 			ExplosionFactory.explode(global_position, 1.8, 0.5, 8.0, owner_player_id, Color("#facc15"), 1.3, 0.6, true)
 		"sawblade":
@@ -534,19 +594,4 @@ func _spawn_cluster_bomblets(center: Vector3) -> void:
 
 
 func _spawn_mushroom_cloud(pos: Vector3) -> void:
-	var fx_root := ExplosionFactory._ensure_fx_root()
-	if not ResourceLoader.exists("res://assets/projectiles/mushroom_cloud_stylized.glb"):
-		return
-	var sc := load("res://assets/projectiles/mushroom_cloud_stylized.glb") as PackedScene
-	if sc == null:
-		return
-	var cloud := sc.instantiate() as Node3D
-	cloud.position = Vector3(pos.x, 0.0, pos.z)
-	cloud.scale = Vector3(0.25, 0.25, 0.25)
-	fx_root.add_child(cloud)
-	var tw := cloud.create_tween()
-	tw.set_parallel(true)
-	tw.tween_property(cloud, "scale", Vector3(2.8, 3.0, 2.8), 0.55).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
-	tw.chain().tween_interval(1.3)
-	tw.chain().tween_property(cloud, "scale", Vector3(3.2, 0.15, 3.2), 0.55)
-	tw.chain().tween_callback(cloud.queue_free)
+	ExplosionFactory.spawn_nuke_mushroom_cloud(pos)

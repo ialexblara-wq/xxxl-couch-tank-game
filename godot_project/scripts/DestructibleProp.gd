@@ -7,7 +7,7 @@ extends Node3D
 @export var intact_glb := ""
 @export var cracked_glb := ""
 @export var rubble_glb := ""
-@export var max_hp := 3.0
+@export var max_hp := 20.0
 @export var is_destructible := true
 @export var is_floor_pad := false
 @export var collider_size := Vector3(1.0, 1.0, 1.0)
@@ -18,7 +18,7 @@ var custom_colliders: Array[Dictionary] = []
 @export var enable_regen := true
 @export var regen_delay := 22.0
 
-var hp := 3.0
+var hp := 20.0
 var state := 0  # 0=intact, 1=cracked, 2=rubble
 var _regen_timer := 0.0
 
@@ -41,6 +41,17 @@ func _ready() -> void:
 
 
 const PROP_BASE := "res://assets/props/"
+const EXP_BASE := "res://assets/props/expansion/"
+
+const RED_GAS_PROPS := ["barrel_fuel_red", "hazard_gas_tank_tall", "hazard_fuel_pallet"]
+const TOXIC_CANISTER_PROPS := ["barrel_acid_green", "toxic_barrel_cluster", "toxic_vat_large"]
+
+static func get_rebalanced_hp(_p_id: String, _fallback: float = 20.0) -> float:
+	# Every arena prop takes 20 standard hits to break (and regenerates intact).
+	return 20.0
+
+var _hazard_armed := false
+var _hazard_gen := 0
 
 
 func _resolve_glb(explicit_path: String, candidates: Array[String]) -> String:
@@ -52,11 +63,22 @@ func _resolve_glb(explicit_path: String, candidates: Array[String]) -> String:
 	return ""
 
 
+func _strip_embedded_static_cols(node: Node) -> void:
+	# Expansion .glb files include -colonly StaticBody3D helpers for raw import;
+	# DestructibleProp manages its own layer-8 body so destroyed cover clears cleanly.
+	if node is StaticBody3D and node != _body:
+		(node as StaticBody3D).collision_layer = 0
+		(node as StaticBody3D).collision_mask = 0
+	for ch in node.get_children():
+		_strip_embedded_static_cols(ch)
+
+
 func _spawn_variant_meshes() -> void:
 	var intact_cands: Array[String] = []
 	if prop_id != "":
 		intact_cands.append(PROP_BASE + prop_id + "_intact.glb")
 		intact_cands.append(PROP_BASE + prop_id + ".glb")
+		intact_cands.append(EXP_BASE + prop_id + ".glb")
 	var intact_path := _resolve_glb(intact_glb, intact_cands)
 	if intact_path != "":
 		intact_glb = intact_path
@@ -64,12 +86,16 @@ func _spawn_variant_meshes() -> void:
 		if sc != null:
 			_intact_node = sc.instantiate()
 			_intact_node.name = "MeshIntact"
+			ExplosionFactory.apply_85_15_realism_pbr(_intact_node)
 			add_child(_intact_node)
+			if is_destructible or is_floor_pad:
+				_strip_embedded_static_cols(_intact_node)
 
 	if is_destructible:
 		var cracked_cands: Array[String] = []
 		if prop_id != "":
 			cracked_cands.append(PROP_BASE + prop_id + "_cracked.glb")
+			cracked_cands.append(EXP_BASE + prop_id + "_cracked.glb")
 		var cracked_path := _resolve_glb(cracked_glb, cracked_cands)
 		if cracked_path != "":
 			cracked_glb = cracked_path
@@ -77,11 +103,14 @@ func _spawn_variant_meshes() -> void:
 			if sc2 != null:
 				_cracked_node = sc2.instantiate()
 				_cracked_node.name = "MeshCracked"
+				ExplosionFactory.apply_85_15_realism_pbr(_cracked_node)
 				add_child(_cracked_node)
+				_strip_embedded_static_cols(_cracked_node)
 
 		var rubble_cands: Array[String] = []
 		if prop_id != "":
 			rubble_cands.append(PROP_BASE + prop_id + "_rubble.glb")
+			rubble_cands.append(EXP_BASE + prop_id + "_rubble.glb")
 		var rubble_path := _resolve_glb(rubble_glb, rubble_cands)
 		if rubble_path != "":
 			rubble_glb = rubble_path
@@ -89,7 +118,9 @@ func _spawn_variant_meshes() -> void:
 			if sc3 != null:
 				_rubble_node = sc3.instantiate()
 				_rubble_node.name = "MeshRubble"
+				ExplosionFactory.apply_85_15_realism_pbr(_rubble_node)
 				add_child(_rubble_node)
+				_strip_embedded_static_cols(_rubble_node)
 
 
 func _build_collision() -> void:
@@ -126,24 +157,61 @@ var _hit_tween: Tween
 
 
 func apply_damage(amount: float, attacker_id: int = -1) -> void:
-	if not is_destructible or state == 2:
+	if not is_destructible or state == 2 or _hazard_armed:
 		return
 	hp = maxf(0.0, hp - amount)
 	_flash_hit()
 
 	var ratio := hp / maxf(0.01, max_hp)
 	if hp <= 0.0:
-		state = 2
-		_regen_timer = regen_delay
-		_apply_state_visibility()
-		_disable_collision()
-		AudioManager.play("prop_rubble", -1.0, randf_range(0.92, 1.08))
-		if attacker_id > 0:
-			NetworkManager.queue_haptic(attacker_id, "break")
+		if prop_id in RED_GAS_PROPS:
+			_arm_red_gas_explosion(attacker_id)
+			return
+		_break_now(attacker_id)
 	elif ratio <= 0.55 and _cracked_node != null and state == 0:
 		state = 1
 		_apply_state_visibility()
 		AudioManager.play("prop_crack", -1.5, randf_range(0.94, 1.08))
+
+
+func _arm_red_gas_explosion(attacker_id: int) -> void:
+	_hazard_armed = true
+	_hazard_gen += 1
+	var my_gen := _hazard_gen
+	AudioManager.play("weapon_thermite", -1.0, 1.35)
+	ExplosionFactory.spawn_trail_puff(global_position + Vector3(0.0, 1.15, 0.0), Color("#facc15"), 0.42, 0.28, true)
+	if _hit_tween != null and _hit_tween.is_valid():
+		_hit_tween.kill()
+	_hit_tween = create_tween()
+	_hit_tween.tween_property(self, "scale", Vector3(1.14, 1.08, 1.14), 0.14)
+	_hit_tween.tween_property(self, "scale", Vector3(0.95, 1.18, 0.95), 0.14)
+	var fuse := get_tree().create_timer(0.30)
+	fuse.timeout.connect(func():
+		if _hazard_gen != my_gen or not is_instance_valid(self):
+			return
+		_hazard_armed = false
+		_break_now(attacker_id)
+		var rad := 4.4 if prop_id == "hazard_fuel_pallet" else 3.8
+		var dmg := 2.2 if prop_id == "hazard_fuel_pallet" else 1.85
+		ExplosionFactory.explode(global_position + Vector3(0.0, 0.55, 0.0), rad, dmg, 13.0, attacker_id, Color("#ff6a1a"), 1.6, 1.25, true)
+	)
+
+
+func _break_now(attacker_id: int) -> void:
+	state = 2
+	_regen_timer = regen_delay
+	_apply_state_visibility()
+	_disable_collision()
+	AudioManager.play("prop_rubble", -1.0, randf_range(0.92, 1.08))
+	if attacker_id > 0:
+		NetworkManager.queue_haptic(attacker_id, "break")
+	if prop_id in TOXIC_CANISTER_PROPS:
+		var prad := 4.0 if prop_id == "toxic_vat_large" else 3.2
+		var pdur := 8.0 if prop_id == "toxic_vat_large" else 6.5
+		ExplosionFactory.spawn_trail_puff(global_position + Vector3(0.0, 0.85, 0.0), Color("#4ade80"), 0.85, 0.55, true)
+		ExplosionFactory.spawn_hazard_zone(global_position, prad, pdur, 0.55, 0.62, Color("#22c55e"), -1, "acid")
+		ExplosionFactory.add_scorch_stain(global_position, prad * 0.92, Color(0.16, 0.72, 0.24, 0.42))
+		AudioManager.play("acid_hose", -1.5, 0.92)
 
 
 func _process(delta: float) -> void:
@@ -180,6 +248,8 @@ func regenerate_prop() -> void:
 
 
 func reset_prop() -> void:
+	_hazard_gen += 1
+	_hazard_armed = false
 	if _hit_tween != null and _hit_tween.is_valid():
 		_hit_tween.kill()
 	scale = Vector3.ONE

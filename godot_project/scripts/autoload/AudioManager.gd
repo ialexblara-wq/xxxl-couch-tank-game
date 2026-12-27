@@ -82,16 +82,22 @@ func play_explosion(radius: float) -> void:
 
 func play_weapon(kind: String) -> void:
 	match kind:
-		"ap":
-			play("weapon_ap", -1.5, randf_range(0.96, 1.06))
-		"shrapnel":
+		"ap", "pulse_beam", "shadow_kunai":
+			play("weapon_ap", -1.5, randf_range(0.96, 1.12))
+		"shrapnel", "flak_airburst":
 			play("weapon_shrapnel", -1.5, randf_range(0.94, 1.06))
-		"thermite":
+		"thermite", "isotope_shell":
 			play("weapon_thermite", -2.0, randf_range(0.92, 1.08))
-		"breacher":
+		"acid_glob":
+			play("acid_hose", -2.5, randf_range(0.95, 1.12))
+		"dragons_breath":
+			play("flamethrower_roar", -2.0, randf_range(1.05, 1.2))
+		"breacher", "bunker_buster":
 			play("weapon_breacher", 0.5, randf_range(0.92, 1.02))
-		"ricochet":
-			play("weapon_ricochet", -2.5, randf_range(0.96, 1.08))
+		"ricochet", "skim_disc", "golden_ricochet":
+			play("weapon_ricochet", -2.5, randf_range(0.96, 1.14))
+		"micro_rocket":
+			play("swarm_launch", -2.0, randf_range(1.12, 1.26))
 		_:
 			play("cannon_standard", -2.0, randf_range(0.94, 1.06))
 

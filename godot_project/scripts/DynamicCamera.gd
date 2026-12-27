@@ -17,6 +17,7 @@ var _target_dist := 44.0
 var _trauma := 0.0
 var _shake_dir := Vector3.ZERO
 var _fov_punch := 0.0
+var _last_shake_ms := 0
 var _tracked_tanks: Array[TankController] = []
 var _sweep_t := 0.0
 
@@ -39,7 +40,14 @@ func set_lobby_overview() -> void:
 
 
 func add_shake(amount: float, dir: Vector3 = Vector3.ZERO) -> void:
-	_trauma = minf(1.25, _trauma + amount)
+	if amount <= 0.01:
+		return
+	var now := Time.get_ticks_msec()
+	# Prevent rapid multi-player bullet spam from pinning trauma to max constantly
+	if now - _last_shake_ms < 85 and amount < _trauma:
+		return
+	_last_shake_ms = now
+	_trauma = minf(0.55, _trauma + amount * 0.65)
 	if dir.length_squared() > 0.01:
 		var flat := Vector3(dir.x, 0.0, dir.z).normalized()
 		_shake_dir = (_shake_dir * 0.4 + flat * 0.6).normalized()
@@ -47,13 +55,13 @@ func add_shake(amount: float, dir: Vector3 = Vector3.ZERO) -> void:
 		_shake_dir = Vector3.ZERO
 
 
-func add_fov_punch(delta_deg: float = -2.6) -> void:
-	_fov_punch = clampf(_fov_punch + delta_deg, -5.5, 4.5)
+func add_fov_punch(delta_deg: float = -1.6) -> void:
+	_fov_punch = clampf(_fov_punch + delta_deg * 0.55, -2.2, 1.8)
 
 
 func _process(delta: float) -> void:
 	var unscaled_dt := delta / maxf(0.15, Engine.time_scale)
-	_trauma = maxf(0.0, _trauma - unscaled_dt * 2.8)
+	_trauma = maxf(0.0, _trauma - unscaled_dt * 4.2)
 	_fov_punch = lerpf(_fov_punch, 0.0, clampf(unscaled_dt * 7.5, 0.0, 1.0))
 	fov = base_fov + _fov_punch
 	_sweep_t += unscaled_dt
@@ -113,14 +121,14 @@ func _apply_transform(weight: float) -> void:
 	var offset := Vector3(0.0, sin(pitch_rad) * _target_dist, cos(pitch_rad) * _target_dist)
 	var desired_pos := _target_focus + offset
 	global_position = global_position.lerp(desired_pos, weight)
-	if _trauma > 0.002:
+	if _trauma > 0.005:
 		var shake_pow := _trauma * _trauma
 		var kick := Vector3(
-			randf_range(-1.0, 1.0) * shake_pow * 0.48,
-			randf_range(-1.0, 1.0) * shake_pow * 0.28,
-			randf_range(-1.0, 1.0) * shake_pow * 0.48
+			randf_range(-1.0, 1.0) * shake_pow * 0.22,
+			randf_range(-1.0, 1.0) * shake_pow * 0.09,
+			randf_range(-1.0, 1.0) * shake_pow * 0.22
 		)
 		if _shake_dir.length_squared() > 0.01:
-			kick += _shake_dir * shake_pow * 0.42
+			kick += _shake_dir * shake_pow * 0.16
 		global_position += kick
 	rotation_degrees = Vector3(-pitch_deg, 0.0, 0.0)
