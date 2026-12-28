@@ -153,6 +153,8 @@ func _build_all_sfx() -> void:
 	_streams["orbital_laser"] = _gen_tone_noise(0.55, 220.0, 95.0, 0.38, 0.88, 0.01)
 	_streams["nuke_siren"] = _gen_arpeggio([440.0, 622.25, 440.0, 622.25], 0.14, 0.46)
 	_streams["nuke_boom"] = _gen_tone_noise(0.85, 86.0, 18.0, 0.76, 1.0, 0.006)
+	_streams["rad_geiger"] = _gen_multi_pop(1.15, 14)
+	_streams["rail_wallbang"] = _gen_tone_noise(0.38, 1280.0, 140.0, 0.42, 0.94, 0.003)
 	_streams["earthshaker_slam"] = _gen_tone_noise(0.45, 118.0, 24.0, 0.62, 0.98, 0.004)
 	_streams["acid_hose"] = _gen_noise_sweep(0.26, 0.42, 0.22)
 	_streams["swarm_launch"] = _gen_multi_pop(0.24, 5)

@@ -12,6 +12,8 @@ const HALF_W := 24.0
 const HALF_D := 18.0
 const PROP_BASE := "res://assets/props/"
 const LM_BASE := "res://assets/xxxxl_landmarks/"
+const HR_BASE := "res://assets/hyperreal/"
+const HR_TEX_BASE := "res://assets/textures/hyperreal/"
 
 var arena_half_w: float = 40.0
 var arena_half_d: float = 30.0
@@ -906,6 +908,9 @@ func _apply_bridge_and_rail_pbr(root: Node, ry_id: String) -> void:
 	var asp_alb: Texture2D = load("res://assets/textures/realism/asphalt_albedo.png") as Texture2D if ResourceLoader.exists("res://assets/textures/realism/asphalt_albedo.png") else null
 	var asp_nrm: Texture2D = load("res://assets/textures/realism/asphalt_normal.png") as Texture2D if ResourceLoader.exists("res://assets/textures/realism/asphalt_normal.png") else null
 	var asp_rg: Texture2D = load("res://assets/textures/realism/asphalt_roughness.png") as Texture2D if ResourceLoader.exists("res://assets/textures/realism/asphalt_roughness.png") else null
+	var wood_alb: Texture2D = load(HR_TEX_BASE + "aged_weathered_wood_albedo.png") as Texture2D if ResourceLoader.exists(HR_TEX_BASE + "aged_weathered_wood_albedo.png") else null
+	var wood_nrm: Texture2D = load(HR_TEX_BASE + "aged_weathered_wood_normal.png") as Texture2D if ResourceLoader.exists(HR_TEX_BASE + "aged_weathered_wood_normal.png") else null
+	var wood_rg: Texture2D = load(HR_TEX_BASE + "aged_weathered_wood_roughness.png") as Texture2D if ResourceLoader.exists(HR_TEX_BASE + "aged_weathered_wood_roughness.png") else null
 	var stk: Array[Node] = [root]
 	while stk.size() > 0:
 		var cur: Node = stk.pop_back()
@@ -1882,6 +1887,52 @@ func _define_spawn_points() -> void:
 # XXXXL LANDMARK HELPER + REAL PBR TEXTURING
 # ===========================================================================
 
+func _place_hr(
+	hr_id: String,
+	pos: Vector3,
+	yaw_deg: float = 0.0,
+	size: Vector3 = Vector3(2.0, 2.0, 2.0),
+	floor_pad: bool = false,
+	scale_mul: float = 1.0,
+	custom_cols: Array[Dictionary] = []
+) -> DestructibleProp:
+	var p := DestructibleProp.new()
+	p.prop_id = hr_id
+	p.intact_glb = HR_BASE + hr_id + ".glb"
+	p.is_destructible = false
+	p.skip_realism_override = true
+	p.is_floor_pad = floor_pad
+	p.collider_size = size
+	p.collider_offset = Vector3(0.0, size.y * 0.5, 0.0)
+	p.custom_colliders = custom_cols
+	p.position = pos
+	p.rotation_degrees = Vector3(0.0, yaw_deg, 0.0)
+	p.scale = Vector3.ONE * scale_mul
+	_props_root.add_child(p)
+	return p
+
+
+func _tint_desert_rock(root: Node) -> void:
+	var sand_alb: Texture2D = load(HR_TEX_BASE + "desert_sand_arid_dirt_albedo.png") as Texture2D if ResourceLoader.exists(HR_TEX_BASE + "desert_sand_arid_dirt_albedo.png") else null
+	var stk: Array[Node] = [root]
+	while stk.size() > 0:
+		var cur: Node = stk.pop_back()
+		if cur is MeshInstance3D and (cur as MeshInstance3D).mesh != null:
+			var mi := cur as MeshInstance3D
+			for s_idx in range(mi.mesh.get_surface_count()):
+				var mat := mi.get_active_material(s_idx)
+				if mat is StandardMaterial3D:
+					var sm := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+					if sand_alb != null:
+						sm.albedo_texture = sand_alb
+					sm.albedo_color = Color("#b9956c")
+					sm.roughness = 0.94
+					sm.metallic = 0.0
+					mi.set_surface_override_material(s_idx, sm)
+		for ch in cur.get_children():
+			stk.append(ch)
+
+
 func _place_lm(
 	lm_id: String,
 	pos: Vector3,
@@ -1916,6 +1967,9 @@ func _apply_landmark_pbr(root: Node) -> void:
 	var mud_nrm: Texture2D = load(PH_TEX_BASE + "muddy_tracks_normal.png") as Texture2D if ResourceLoader.exists(PH_TEX_BASE + "muddy_tracks_normal.png") else null
 	var metal_alb: Texture2D = load(PH_TEX_BASE + "rusty_metal_grid_albedo.jpg") as Texture2D if ResourceLoader.exists(PH_TEX_BASE + "rusty_metal_grid_albedo.jpg") else null
 	var metal_nrm: Texture2D = load(PH_TEX_BASE + "rusty_metal_grid_normal.png") as Texture2D if ResourceLoader.exists(PH_TEX_BASE + "rusty_metal_grid_normal.png") else null
+	var wood_alb: Texture2D = load(HR_TEX_BASE + "aged_weathered_wood_albedo.png") as Texture2D if ResourceLoader.exists(HR_TEX_BASE + "aged_weathered_wood_albedo.png") else null
+	var wood_nrm: Texture2D = load(HR_TEX_BASE + "aged_weathered_wood_normal.png") as Texture2D if ResourceLoader.exists(HR_TEX_BASE + "aged_weathered_wood_normal.png") else null
+	var wood_rg: Texture2D = load(HR_TEX_BASE + "aged_weathered_wood_roughness.png") as Texture2D if ResourceLoader.exists(HR_TEX_BASE + "aged_weathered_wood_roughness.png") else null
 	var stk: Array[Node] = [root]
 	while stk.size() > 0:
 		var cur: Node = stk.pop_back()
@@ -1965,20 +2019,30 @@ func _apply_landmark_pbr(root: Node) -> void:
 					sm.uv1_scale = Vector3(2.6, 2.6, 1.0)
 					mi.set_surface_override_material(s_idx, sm)
 				elif "wood" in mlow or "logbark" in mlow or "sawnplank" in mlow or "logend" in mlow:
-					# Aged weathered timber instead of flat smooth tan
-					if "wooddark" in mlow or "logbark" in mlow:
-						sm.albedo_color = Color("#4d3826")
-					elif "logend" in mlow:
-						sm.albedo_color = Color("#8f6d4a")
+					# Real 2K aged weathered wood planks PBR!
+					if wood_alb != null and ("wood" in mlow or "sawnplank" in mlow):
+						sm.albedo_texture = wood_alb
+						sm.albedo_color = Color(0.92, 0.86, 0.80) if "woodmid" in mlow or "sawnplank" in mlow else Color(0.68, 0.62, 0.56)
+						if wood_nrm != null:
+							sm.normal_enabled = true
+							sm.normal_texture = wood_nrm
+							sm.normal_scale = 1.65
+						if wood_rg != null:
+							sm.roughness_texture = wood_rg
 					else:
-						sm.albedo_color = Color("#6c5138")
-					if mud_nrm != null:
-						sm.normal_enabled = true
-						sm.normal_texture = mud_nrm
-						sm.normal_scale = 1.25
+						if "wooddark" in mlow or "logbark" in mlow:
+							sm.albedo_color = Color("#4d3826")
+						elif "logend" in mlow:
+							sm.albedo_color = Color("#8f6d4a")
+						else:
+							sm.albedo_color = Color("#6c5138")
+						if mud_nrm != null:
+							sm.normal_enabled = true
+							sm.normal_texture = mud_nrm
+							sm.normal_scale = 1.25
 					sm.roughness = 0.90
 					sm.metallic = 0.0
-					sm.uv1_scale = Vector3(2.2, 2.2, 1.0)
+					sm.uv1_scale = Vector3(1.0, 1.0, 1.0)
 					mi.set_surface_override_material(s_idx, sm)
 				elif ("conc" in mlow or "sand" in mlow) and conc_alb != null:
 					sm.albedo_texture = conc_alb
@@ -2165,7 +2229,8 @@ func _build_forest_sawmill_xxxxl() -> void:
 	# Team base camps (Red West, Blue East, Purple North, Yellow South!)
 	_place_ext("tent_military", Vector3(-31.0, 0.0, -11.4), 24.0, Vector3(4.8, 1.92, 4.4))
 	_place_ext("tent_military", Vector3(31.2, 0.0, 11.2), -155.0, Vector3(4.8, 1.92, 4.4))
-	_place_ext("watchtower_base", Vector3(25.0, 0.0, -21.0), 0.0, Vector3(2.0, 2.8, 2.0))
+	_place_hr("wooden_guard_tower", Vector3(24.5, 0.0, -21.5), -28.0, Vector3(2.8, 5.2, 2.8), false, 0.95)
+	_place_hr("wooden_guard_tower", Vector3(-28.5, 0.0, 20.5), 145.0, Vector3(2.8, 5.2, 2.8), false, 0.90)
 	_place_ww("ww_t34_wreck", Vector3(-13.8, 0.0, -11.6), 34.0, Vector3(4.2, 1.05, 1.65))
 	_place_ww("ww_car_wreck", Vector3(17.6, 0.0, 12.2), -42.0, Vector3(3.3, 1.05, 1.75))
 	_place_ext("crates_and_barrels", Vector3(-16.2, 0.0, 3.8), 14.0, Vector3(2.2, 1.07, 4.2), true, 20.0)
@@ -2182,7 +2247,7 @@ func _build_forest_sawmill_xxxxl() -> void:
 	for hz in [Vector3(-26.5, 0.0, 13.8), Vector3(-20.2, 0.0, 15.2), Vector3(24.8, 0.0, -14.2), Vector3(17.8, 0.0, -15.4)]:
 		_place("czech_hedgehog", hz, 24.0, Vector3(1.1, 1.0, 1.1), true, 20.0, false, true, true)
 
-	# Dense lush surrounding forest (real Poly Haven ph_tree_small!) + inner edge rocks/shrubs/grass
+	# Dense lush evergreen conifer forest (Poly Haven Pine, Fir & Saplings!) + shrubs & mossy rocks
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261
 	for i in range(96):
@@ -2196,7 +2261,22 @@ func _build_forest_sawmill_xxxxl() -> void:
 		if tz > arena_half_d + 0.5 and absf(tx) < 28.0:
 			continue
 		var ty := _outer_hill_y(tx, tz, arena_half_w, arena_half_d) - 0.25
-		_place_ww("ph_tree_small", Vector3(tx, ty, tz), rng.randf_range(0.0, 360.0), Vector3.ONE, false, 1.0, true, rng.randf_range(1.65, 2.55))
+		var pick_t: String = "ph_fir_tree"
+		var sc_t: float = rng.randf_range(0.95, 1.45)
+		var roll: int = i % 10
+		if roll < 4:
+			pick_t = "ph_fir_tree"
+			sc_t = rng.randf_range(0.90, 1.38)
+		elif roll < 7:
+			pick_t = "ph_pine_tree"
+			sc_t = rng.randf_range(0.85, 1.28)
+		elif roll < 9:
+			pick_t = "ph_fir_sapling"
+			sc_t = rng.randf_range(0.95, 1.40)
+		else:
+			pick_t = "ph_tree_small"
+			sc_t = rng.randf_range(1.45, 2.05)
+		_place_ww(pick_t, Vector3(tx, ty, tz), rng.randf_range(0.0, 360.0), Vector3.ONE, false, 1.0, true, sc_t)
 	for sh_i in range(28):
 		var sa := rng.randf_range(0.0, TAU)
 		var sx := cos(sa) * rng.randf_range(16.0, 36.0)
@@ -2238,8 +2318,10 @@ void fragment(){
 	vec2 wp=v_wp.xz;
 	float n=fbm(wp*0.055), n2=fbm(wp*0.16+vec2(4.2,-7.3));
 	float w=(n2-0.5)*2.0;
-	// Warm arid sandstone-desert earth matching Outpost Bastion concept art
-	vec3 base=texture(tex_dirt,wp*0.11).rgb*vec3(1.24,1.10,0.88);
+	// Warm arid sandstone-desert earth matching Outpost Bastion concept art (dual-scale anti-tiling!)
+	vec3 base_a=texture(tex_dirt,wp*0.062).rgb;
+	vec3 base_b=texture(tex_dirt,wp*0.145+vec2(0.37,0.61)).rgb;
+	vec3 base=mix(base_a,base_b,smoothstep(0.28,0.72,n2))*vec3(1.08,1.02,0.92);
 	vec3 rock=texture(tex_rock,wp*0.16).rgb*vec3(1.12,0.98,0.80);
 	vec3 conc=texture(tex_conc,wp*0.12).rgb*vec3(1.06,1.00,0.90);
 	// Concentric ring roads + 4 radial spokes meeting the central bastion (high readability!)
@@ -2263,8 +2345,10 @@ void fragment(){
 """
 	var sm := ShaderMaterial.new()
 	sm.shader = sh
-	sm.set_shader_parameter("tex_dirt", load(PH_TEX_BASE + "forest_ground_04_albedo.jpg") as Texture2D)
-	sm.set_shader_parameter("tex_dirt_n", load(PH_TEX_BASE + "forest_ground_04_normal.png") as Texture2D)
+	var desert_alb: String = HR_TEX_BASE + "desert_sand_arid_dirt_albedo.png"
+	var desert_nrm: String = HR_TEX_BASE + "desert_sand_arid_dirt_normal.png"
+	sm.set_shader_parameter("tex_dirt", load(desert_alb if ResourceLoader.exists(desert_alb) else PH_TEX_BASE + "forest_ground_04_albedo.jpg") as Texture2D)
+	sm.set_shader_parameter("tex_dirt_n", load(desert_nrm if ResourceLoader.exists(desert_nrm) else PH_TEX_BASE + "forest_ground_04_normal.png") as Texture2D)
 	sm.set_shader_parameter("tex_rock", load(PH_TEX_BASE + "rocks_ground_02_albedo.jpg") as Texture2D)
 	sm.set_shader_parameter("tex_conc", load(PH_TEX_BASE + "concrete_floor_worn_02_albedo.jpg") as Texture2D)
 	_build_xxxxl_terrain_mesh(arena_half_w, arena_half_d, sm)
@@ -2355,12 +2439,18 @@ func _build_outpost_bastion_xxxxl() -> void:
 	_place_ext("ph_flood_lights", Vector3(-12.0, 0.0, -24.0), -20.0, Vector3(1.2, 2.34, 1.2))
 	_place_ext("ph_flood_lights", Vector3(12.0, 0.0, 24.0), 160.0, Vector3(1.2, 2.34, 1.2))
 	_add_warm_lamp_pool(Vector3(0.0, 11.0, 0.0), Color("#ffdfa8"), 2.4, 24.0, false)
+	for hz_p in [
+		[Vector3(-12.5, 0.0, 10.5), 140.0], [Vector3(12.5, 0.0, 10.5), 220.0],
+		[Vector3(-12.5, 0.0, -10.5), 50.0], [Vector3(12.5, 0.0, -10.5), -50.0],
+	]:
+		_place_hr("hesco_barriers", hz_p[0], float(hz_p[1]), Vector3(3.2, 1.45, 3.2), false, 1.0)
 	for rk in [
 		[Vector3(-48.0, 2.0, -24.0), 18.0, 2.4], [Vector3(48.0, 2.0, -22.0), -44.0, 2.6],
 		[Vector3(-47.0, 2.0, 22.0), 66.0, 2.3], [Vector3(48.0, 2.0, 24.0), -28.0, 2.5],
 		[Vector3(-22.0, 0.0, 26.5), 14.0, 1.4], [Vector3(22.0, 0.0, -26.5), -32.0, 1.5],
 	]:
-		_place_ww("ph_moss_rock_b", rk[0], float(rk[1]), Vector3.ONE, false, 1.0, true, float(rk[2]))
+		var drk := _place_ww("ph_moss_rock_b", rk[0], float(rk[1]), Vector3.ONE, false, 1.0, true, float(rk[2]))
+		_tint_desert_rock(drk)
 
 
 # ===========================================================================
@@ -2408,9 +2498,10 @@ void fragment(){
 """
 	var sm := ShaderMaterial.new()
 	sm.shader = sh
+	var bal_alb: String = HR_TEX_BASE + "railway_gravel_ballast_albedo.png"
 	sm.set_shader_parameter("tex_conc", load(PH_TEX_BASE + "dirty_concrete_albedo.jpg") as Texture2D)
 	sm.set_shader_parameter("tex_conc_n", load(PH_TEX_BASE + "dirty_concrete_normal.png") as Texture2D)
-	sm.set_shader_parameter("tex_rock", load(PH_TEX_BASE + "rocks_ground_02_albedo.jpg") as Texture2D)
+	sm.set_shader_parameter("tex_rock", load(bal_alb if ResourceLoader.exists(bal_alb) else PH_TEX_BASE + "rocks_ground_02_albedo.jpg") as Texture2D)
 	sm.set_shader_parameter("tex_mud", load(PH_TEX_BASE + "muddy_tracks_albedo.jpg") as Texture2D)
 	_build_xxxxl_terrain_mesh(arena_half_w, arena_half_d, sm)
 
@@ -2439,12 +2530,14 @@ func _build_rail_yard_xxxxl() -> void:
 	]:
 		_place("pillar_structural", cp, 0.0, Vector3(2.6, 3.2, 2.6), false, 1.0, false, false, false)
 
-	# ICONIC CENTERPIECE: Ruined Red-Brick Locomotive Shed (PARALLEL to +29 deg tracks, open drive-through bays!)
+	# ICONIC CENTERPIECE: Upgraded 2K PBR Brick Locomotive Shed (PARALLEL to +29 deg tracks, open drive-through bays!)
 	var shed_cols: Array[Dictionary] = [
-		{"size": Vector3(15.6, 4.2, 0.65), "offset": Vector3(0.0, 2.1, -4.65)},
-		{"size": Vector3(15.6, 4.2, 0.65), "offset": Vector3(0.0, 2.1, 4.65)},
+		{"size": Vector3(15.6, 4.2, 0.65), "offset": Vector3(0.0, 2.1, -4.85)},
+		{"size": Vector3(15.6, 4.2, 0.65), "offset": Vector3(0.0, 2.1, 4.85)},
 	]
-	_place_lm("railyard_brick_shed", Vector3(0.0, 0.0, 0.0), 29.0, Vector3.ONE, false, 1.18, shed_cols)
+	_place_hr("locomotive_shed_upgraded", Vector3(0.0, 0.0, 0.0), 29.0, Vector3.ONE, false, 1.15, shed_cols)
+	# Organic brick rubble & anthracite coal debris piles tucked right against the blown-out south wall!
+	_place_hr("railyard_debris_piles", Vector3(1.5, 0.0, 6.9), 29.0, Vector3(6.8, 0.9, 2.8), false, 0.95)
 
 	# Parallel diagonal rail tracks + boxcars, tankers & open gondolas (clear of shed walls!)
 	var ang := deg_to_rad(-29.0)
@@ -2460,12 +2553,13 @@ func _build_rail_yard_xxxxl() -> void:
 	_place_ext("train_boxcar_mit", dir_v * -15.5 + perp_v * -13.2, 29.0, Vector3(7.8, 2.4, 1.5))
 	_place_ext("train_tanker_wagon", dir_v * 14.5 + perp_v * -13.2, 29.0, Vector3(7.2, 1.85, 1.4))
 	_place_ry("rail_gondola_open", dir_v * -1.8 + perp_v * -13.2, 29.0, Vector3(4.6, 1.5, 1.9))
-	_place_ext("train_tanker_wagon", dir_v * -13.5 + perp_v * 13.2, 29.0, Vector3(7.2, 1.85, 1.4))
+	_place_hr("rusted_locomotive_wreck", dir_v * -20.0 + perp_v * 13.2, 119.0, Vector3(3.4, 3.8, 10.6), false, 0.95)
+	_place_ext("train_tanker_wagon", dir_v * -5.5 + perp_v * 13.2, 29.0, Vector3(7.2, 1.85, 1.4))
 	_place_ext("train_boxcar_mit", dir_v * 15.0 + perp_v * 13.2, 29.0, Vector3(7.8, 2.4, 1.5))
 	_place_ry("rail_boxcar_wreck", dir_v * 2.5 + perp_v * 13.2, 29.0, Vector3(5.0, 2.15, 1.95))
 
-	# Industrial skyline silos, brick ruins, containers & tactical cover
-	_place("water_tank_tower", Vector3(-31.0, 0.0, -21.0), 0.0, Vector3(2.0, 3.2, 2.0))
+	# Industrial skyline silos, water tower, brick ruins, containers & tactical cover
+	_place_hr("industrial_water_tower", Vector3(-31.5, 0.0, -21.0), 18.0, Vector3(4.4, 10.0, 4.4), false, 0.88)
 	_place("fuel_storage_tank", Vector3(-24.0, 0.0, -22.0), 0.0, Vector3(3.0, 1.6, 1.5))
 	_place("fuel_storage_tank", Vector3(-24.0, 0.0, -19.2), 0.0, Vector3(3.0, 1.6, 1.5))
 	_place("shipping_container", Vector3(-13.0, 0.0, -24.5), 0.0, Vector3(3.0, 1.5, 1.5))

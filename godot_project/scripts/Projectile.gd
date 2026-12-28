@@ -241,8 +241,8 @@ func _configure_kind() -> void:
 		"golden_slug":
 			pierce_tanks = true
 			pierce_cover_left = 4
-			knockback = 11.0
-			visual_scale = 1.45
+			knockback = 12.5
+			visual_scale = 2.45
 		"sawblade":
 			pierce_tanks = true
 			pierce_cover_left = 3
@@ -260,9 +260,9 @@ func _configure_kind() -> void:
 			spin_speed = 12.0
 			visual_scale = 0.95
 		"mini_nuke":
-			cover_mult = 3.2
-			knockback = 24.0
-			visual_scale = 1.75
+			cover_mult = 4.2
+			knockback = 28.0
+			visual_scale = 2.15
 		"acid_canister":
 			cover_mult = 0.8
 			knockback = 5.0
@@ -275,10 +275,10 @@ func _configure_kind() -> void:
 			visual_scale = 0.92
 		"micro_missile":
 			homing_enabled = true
-			cover_mult = 1.2
-			knockback = 6.5
-			life = 2.2
-			visual_scale = 0.72
+			cover_mult = 1.4
+			knockback = 7.5
+			life = 2.4
+			visual_scale = 0.92
 
 
 func _ready() -> void:
@@ -422,14 +422,15 @@ func _physics_process(delta: float) -> void:
 func _detonate_arc() -> void:
 	match kind:
 		"nuke", "mini_nuke":
-			AudioManager.play("nuke_boom", 2.5, 1.0)
-			ExplosionFactory.trigger_screen_flash(Color.WHITE, 0.56, 0.36)
-			ExplosionFactory.trigger_hitstop(0.09, 0.10)
-			ExplosionFactory.trigger_camera_punch(-3.8, 1.15)
-			ExplosionFactory.explode(target_pos, blast_radius, damage, knockback, owner_player_id, Color("#a3e635"), cover_mult, 1.8, true)
-			ExplosionFactory.add_scorch_stain(target_pos, 5.2, Color(0.08, 0.11, 0.05, 0.76))
-			ExplosionFactory.spawn_hazard_zone(target_pos, 3.8, 4.8, 1.6, 0.55, Color("#84cc16"), owner_player_id, "rad")
-			ExplosionFactory.spawn_fallout_motes(target_pos, 6.2, Color("#84cc16"))
+			AudioManager.play("nuke_boom", 3.5, 0.92)
+			AudioManager.play("rad_geiger", 1.0, 1.0)
+			ExplosionFactory.trigger_screen_flash(Color("#ecfccb"), 0.72, 0.42)
+			ExplosionFactory.trigger_hitstop(0.11, 0.08)
+			ExplosionFactory.trigger_camera_punch(-4.8, 1.35)
+			ExplosionFactory.explode(target_pos, blast_radius, damage, knockback, owner_player_id, Color("#a3e635"), cover_mult, 2.35, true)
+			ExplosionFactory.add_scorch_stain(target_pos, 7.8, Color(0.08, 0.14, 0.04, 0.82))
+			ExplosionFactory.spawn_hazard_zone(target_pos, 5.8, 6.2, 1.9, 0.65, Color("#84cc16"), owner_player_id, "rad")
+			ExplosionFactory.spawn_fallout_motes(target_pos, 9.5, Color("#84cc16"))
 			_spawn_mushroom_cloud(target_pos)
 		"cluster_mortar":
 			ExplosionFactory.explode(target_pos, blast_radius, damage * 0.7, knockback, owner_player_id, Color("#f59e0b"), cover_mult, 0.9, true)
@@ -444,7 +445,8 @@ func _detonate_arc() -> void:
 		"mortar":
 			ExplosionFactory.explode(target_pos, blast_radius, damage, knockback, owner_player_id, Color("#ff7b1a"), cover_mult, 1.0, true)
 		"missile":
-			ExplosionFactory.explode(target_pos, blast_radius, damage, knockback, owner_player_id, Color("#ff4d2e"), cover_mult, 0.85, true)
+			ExplosionFactory.explode(target_pos, blast_radius * 1.15, damage, knockback, owner_player_id, Color("#ff4d2e"), cover_mult, 1.12, true)
+			ExplosionFactory.spawn_muzzle_ring(target_pos + Vector3(0.0, 0.2, 0.0), Vector3.UP, Color("#fde047"))
 		"dynamite":
 			ExplosionFactory.explode(target_pos, blast_radius, damage, knockback, owner_player_id, Color("#ff5722"), cover_mult, 0.95, true)
 		"acid":

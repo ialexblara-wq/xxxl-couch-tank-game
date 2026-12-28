@@ -381,9 +381,44 @@
     box-shadow: 0 0 18px rgba(34,197,94,0.28);
     max-height: 78dvh; aspect-ratio: 4 / 3;
   }
+  /* Status Screen FX Overlays (Atomic Radiation, Pyro Fire, Cowboy Marked!) */
+  #phone-fx-overlay {
+    position: fixed; inset: 0; pointer-events: none; z-index: 95;
+    opacity: 0; transition: opacity 0.16s ease;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #phone-fx-overlay.fx-rad {
+    opacity: 1;
+    background: radial-gradient(circle, rgba(132,204,22,0.16) 28%, rgba(74,222,128,0.62) 100%);
+    box-shadow: inset 0 0 72px rgba(132,204,22,0.95);
+    animation: fxRadPulse 0.36s ease-in-out infinite alternate;
+  }
+  #phone-fx-overlay.fx-fire {
+    opacity: 1;
+    background: radial-gradient(circle, rgba(249,115,22,0.06) 35%, rgba(234,88,12,0.62) 78%, rgba(220,38,38,0.88) 100%);
+    box-shadow: inset 0 -48px 90px rgba(251,146,60,0.95), inset 0 0 55px rgba(239,68,68,0.85);
+    animation: fxFireFlicker 0.16s ease-in-out infinite alternate;
+  }
+  #phone-fx-overlay.fx-marked {
+    opacity: 1;
+    background: radial-gradient(circle, rgba(250,204,21,0.04) 40%, rgba(220,38,38,0.48) 100%);
+    box-shadow: inset 0 0 60px rgba(250,204,21,0.85);
+    border: 5px solid rgba(250,204,21,0.95);
+    animation: fxMarkPulse 0.22s ease-in-out infinite alternate;
+  }
+  #phone-fx-banner {
+    font-size: clamp(22px, 5.2vw, 40px); font-weight: 900; letter-spacing: 2px;
+    text-align: center; text-transform: uppercase; padding: 10px 22px;
+    border-radius: 12px; display: none;
+    text-shadow: 0 3px 16px rgba(0,0,0,0.95);
+  }
+  @keyframes fxRadPulse { from { filter: brightness(0.9); } to { filter: brightness(1.3); } }
+  @keyframes fxFireFlicker { from { transform: scale(1.0); filter: hue-rotate(-6deg); } to { transform: scale(1.02); filter: hue-rotate(8deg) brightness(1.22); } }
+  @keyframes fxMarkPulse { from { filter: brightness(0.92); } to { filter: brightness(1.28); } }
 </style>
 </head>
 <body>
+<div id="phone-fx-overlay"><div id="phone-fx-banner"></div></div>
 
 <div id="rotate-prompt">
   <div class="phone-ico">📱</div>
@@ -1169,6 +1204,8 @@
           applyState(msg);
         } else if (msg.type === 'sfx') {
           playPhoneSfx(msg.name);
+        } else if (msg.type === 'phone_fx') {
+          triggerPhoneFx(msg.kind, msg.duration_ms || 1200, msg.text || '');
         } else if (msg.type === 'open_air_volley') {
           openCliModal(msg.arena_w, msg.arena_d);
         } else if (msg.type === 'radar_snapshot') {
@@ -1577,6 +1614,33 @@
   updateToggleLabels();
   connect();
 })();
+  let phoneFxTimer = null;
+  function triggerPhoneFx(kind, durMs, label) {
+    const ov = el('phone-fx-overlay');
+    const bn = el('phone-fx-banner');
+    if (!ov || !bn) return;
+    clearTimeout(phoneFxTimer);
+    ov.className = '';
+    bn.style.display = 'none';
+    if (kind === 'rad') {
+      ov.classList.add('fx-rad');
+      if (label) { bn.textContent = label; bn.style.display = 'block'; bn.style.color = '#d9f99d'; bn.style.background = 'rgba(20,40,10,0.68)'; }
+      vibrate([30, 20, 30, 20, 40]);
+      if (phoneSfxOn) { beep(1400, 0.03, 0.07, 'square'); setTimeout(() => beep(1650, 0.03, 0.07, 'square'), 90); }
+    } else if (kind === 'fire') {
+      ov.classList.add('fx-fire');
+      vibrate([45, 25, 45]);
+    } else if (kind === 'marked') {
+      ov.classList.add('fx-marked');
+      bn.textContent = label || "YOU'VE BEEN MARKED...";
+      bn.style.display = 'block';
+      bn.style.color = '#fde047';
+      bn.style.background = 'rgba(69,10,10,0.78)';
+      vibrate([80, 40, 120]);
+      if (phoneSfxOn) { beep(880, 0.14, 0.12, 'sawtooth', 440); }
+    }
+    phoneFxTimer = setTimeout(() => { ov.className = ''; bn.style.display = 'none'; }, Math.max(200, durMs));
+  }
 </script>
 </body>
 </html>

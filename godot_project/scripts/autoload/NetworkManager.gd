@@ -160,6 +160,19 @@ func send_sfx(player_id: int, sfx_name: String) -> void:
 			return
 
 
+func send_phone_fx(player_id: int, fx_kind: String, duration_ms: int = 1200, label: String = "") -> void:
+	## Sends visual screen FX (rad green glow, pyro fire vignette, cowboy marked alert) to a target's phone.
+	for c in _ws_clients:
+		if c.player_id == player_id and c.ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
+			c.ws.send_text(JSON.stringify({
+				"type": "phone_fx",
+				"kind": fx_kind,
+				"duration_ms": duration_ms,
+				"text": label,
+			}))
+			return
+
+
 func broadcast_phase_change() -> void:
 	broadcast_states(true)
 
