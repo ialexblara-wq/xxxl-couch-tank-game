@@ -1,0 +1,195 @@
+# Automatic Download-and-Play Launcher for XXXL Couch Tank Game (Windows)
+# - Auto-finds Godot 4 (or auto-downloads official Godot 4.8-stable portable)
+# - Auto-imports assets whenever .godot/ is missing or assets/scripts changed
+# - Launches straight into the game with clear error reporting if anything fails
+
+$ErrorActionPreference = "Continue"
+$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$ProjDir = $ScriptDir
+$RepoRoot = Split-Path -Parent $ProjDir
+$EngineCache = Join-Path $RepoRoot ".godot_engine"
+$LogFile = Join-Path $ProjDir "last_launch.log"
+
+$Host.UI.RawUI.WindowTitle = "XXXL Couch Tank Game - Launcher"
+
+function Find-Godot {
+    param([switch]$PreferConsole)
+
+    $candidates = New-Object System.Collections.Generic.List[string]
+
+    # 1. Local auto-downloaded portable Godot
+    if (Test-Path $EngineCache) {
+        Get-ChildItem -Path $EngineCache -Filter "Godot_v4*win64*.exe" -Recurse -ErrorAction SilentlyContinue |
+            ForEach-Object { $candidates.Add($_.FullName) }
+    }
+
+    # 2. PATH
+    foreach ($cmdName in @("godot4", "godot")) {
+        $cmd = Get-Command $cmdName -ErrorAction SilentlyContinue
+        if ($cmd -and $cmd.Source -and (Test-Path $cmd.Source)) {
+            $candidates.Add($cmd.Source)
+        }
+    }
+
+    # 3. Common user folders (fast targeted search)
+    $roots = @(
+        $RepoRoot,
+        (Split-Path -Parent $RepoRoot),
+        (Join-Path $env:USERPROFILE "Downloads"),
+        (Join-Path $env:USERPROFILE "Desktop"),
+        (Join-Path $env:USERPROFILE "Documents"),
+        "C:\Godot",
+        "C:\Program Files",
+        "C:\Program Files (x86)"
+    ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
+
+    foreach ($r in $roots) {
+        # Shallow check in root
+        Get-ChildItem -Path $r -Filter "Godot_v4*win64*.exe" -File -ErrorAction SilentlyContinue |
+            ForEach-Object { $candidates.Add($_.FullName) }
+        # One-two levels deep inside Godot* subfolders
+        Get-ChildItem -Path $r -Directory -Filter "*Godot*" -ErrorAction SilentlyContinue | ForEach-Object {
+            Get-ChildItem -Path $_.FullName -Filter "Godot_v4*win64*.exe" -File -Recurse -ErrorAction SilentlyContinue |
+                ForEach-Object { $candidates.Add($_.FullName) }
+        }
+    }
+
+    $unique = $candidates | Select-Object -Unique
+    if (-not $unique) { return $null }
+
+    # Prefer Godot 4.8+ first, then console vs gui based on switch
+    $sorted = $unique | Sort-Object -Descending {
+        $score = 0
+        $n = Split-Path $_ -Leaf
+        if ($n -match "4\.8") { $score += 100 }
+        elseif ($n -match "4\.[4-9]") { $score += 50 }
+        if ($PreferConsole -and $n -match "_console\.exe$") { $score += 20 }
+        if (-not $PreferConsole -and $n -notmatch "_console\.exe$") { $score += 20 }
+        $score
+    }
+    return ($sorted | Select-Object -First 1)
+}
+
+function Download-Godot {
+    Write-Host ""
+    Write-Host "Godot 4.8 not found on this PC." -ForegroundColor Yellow
+    Write-Host "Auto-downloading official Godot 4.8-stable (portable, no install needed)..." -ForegroundColor Cyan
+    New-Item -ItemType Directory -Force -Path $EngineCache | Out-Null
+    $zipPath = Join-Path $EngineCache "godot_4.8_win64.zip"
+    $urls = @(
+        "https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_win64.exe.zip",
+        "https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_win64.exe.zip"
+    )
+    $ok = $false
+    foreach ($url in $urls) {
+        try {
+            Write-Host "  Trying: $url" -ForegroundColor DarkGray
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            Invoke-WebRequest -Uri $url -OutFile $zipPath -UseBasicParsing
+            if ((Test-Path $zipPath) -and ((Get-Item $zipPath).Length -gt 20MB)) {
+                $ok = $true
+                break
+            }
+        } catch {
+            Write-Host "  Download failed: $($_.Exception.Message)" -ForegroundColor DarkYellow
+        }
+    }
+    if (-not $ok) {
+        Write-Host "[ERROR] Could not auto-download Godot 4.8. Check internet or download from https://godotengine.org/download" -ForegroundColor Red
+        Read-Host "Press Enter to exit"
+        exit 1
+    }
+    Write-Host "Extracting Godot 4.8..." -ForegroundColor Cyan
+    Expand-Archive -Path $zipPath -DestinationPath $EngineCache -Force
+    Remove-Item -Force -ErrorAction SilentlyContinue $zipPath
+    return (Find-Godot)
+}
+
+function Get-AssetStamp {
+    $files = Get-ChildItem -Path (Join-Path $ProjDir "assets"), (Join-Path $ProjDir "scripts"), (Join-Path $ProjDir "scenes") -File -Recurse -ErrorAction SilentlyContinue
+    $count = ($files | Measure-Object).Count
+    $latest = ($files | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1).LastWriteTimeUtc.Ticks
+    return "$count-$latest"
+}
+
+Write-Host "============================================" -ForegroundColor Cyan
+Write-Host "  XXXL COUCH TANK GAME - AUTO LAUNCHER" -ForegroundColor White
+Write-Host "============================================" -ForegroundColor Cyan
+
+# Check project file exists
+if (-not (Test-Path (Join-Path $ProjDir "project.godot"))) {
+    Write-Host "[ERROR] Missing project.godot in $ProjDir" -ForegroundColor Red
+    Read-Host "Press Enter to exit"
+    exit 1
+}
+
+# Find Godot (or auto-download!)
+$GodotConsole = Find-Godot -PreferConsole
+$GodotGui = Find-Godot
+if (-not $GodotGui) {
+    $GodotGui = Download-Godot
+    $GodotConsole = Find-Godot -PreferConsole
+}
+if (-not $GodotGui) {
+    Write-Host "[ERROR] Could not locate Godot 4 executable." -ForegroundColor Red
+    Read-Host "Press Enter to exit"
+    exit 1
+}
+if (-not $GodotConsole) { $GodotConsole = $GodotGui }
+
+Write-Host "Using Godot: $GodotGui" -ForegroundColor Green
+
+# Check if first-time import (or asset update) is needed
+$DotGodot = Join-Path $ProjDir ".godot"
+$ClassCache = Join-Path $DotGodot "global_script_class_cache.cfg"
+$ImportedDir = Join-Path $DotGodot "imported"
+$StampFile = Join-Path $DotGodot ".auto_import_stamp"
+$CurrentStamp = Get-AssetStamp
+$SavedStamp = ""
+if (Test-Path $StampFile) {
+    $SavedStamp = (Get-Content $StampFile -Raw -ErrorAction SilentlyContinue).Trim()
+}
+
+$NeedsImport = (-not (Test-Path $DotGodot)) -or (-not (Test-Path $ClassCache)) -or (-not (Test-Path $ImportedDir)) -or ($SavedStamp -ne $CurrentStamp)
+
+if ($NeedsImport) {
+    Write-Host ""
+    Write-Host "First-time setup / new update detected!" -ForegroundColor Yellow
+    Write-Host "Auto-importing 3D models, textures, and scripts (takes ~30-60s once)..." -ForegroundColor Cyan
+    & $GodotConsole --headless --path $ProjDir --import --quit 2>&1 | Tee-Object -FilePath $LogFile | ForEach-Object {
+        $line = "$_"
+        if ($line -match "reimport \| Started|DONE\] reimport|first_scan_filesystem|ERROR:|SCRIPT ERROR:") {
+            Write-Host "  $line" -ForegroundColor DarkGray
+        }
+    }
+    $importExit = $LASTEXITCODE
+    if ($importExit -ne 0) {
+        Write-Host ""
+        Write-Host "[WARNING] Import returned exit code $importExit. Check log: $LogFile" -ForegroundColor Yellow
+    } else {
+        New-Item -ItemType Directory -Force -Path $DotGodot | Out-Null
+        Set-Content -Path $StampFile -Value $CurrentStamp -Encoding ASCII -NoNewline
+        Write-Host "Import complete!" -ForegroundColor Green
+    }
+}
+
+# Launch the game!
+Write-Host ""
+Write-Host "Starting game..." -ForegroundColor Green
+$startTime = Get-Date
+$proc = Start-Process -FilePath $GodotGui -ArgumentList @("--path", "`"$ProjDir`"") -PassThru
+
+# Give it a few seconds to verify it didn't instantly crash
+Start-Sleep -Seconds 3
+if ($proc.HasExited -and $proc.ExitCode -ne 0) {
+    Write-Host ""
+    Write-Host "[ERROR] Game exited immediately (code $($proc.ExitCode))." -ForegroundColor Red
+    Write-Host "Re-running with console output so you can see the error:" -ForegroundColor Yellow
+    & $GodotConsole --path $ProjDir 2>&1 | Tee-Object -FilePath $LogFile
+    Read-Host "Press Enter to exit"
+    exit 1
+}
+
+Write-Host "Game launched! You can close this window anytime." -ForegroundColor Cyan
+Start-Sleep -Seconds 2
+exit 0

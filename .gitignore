@@ -2,6 +2,8 @@
 godot_project/.godot/
 godot_project/.import/
 godot_project/export_presets.cfg
+godot_project/last_launch.log
+.godot_engine/
 *.tmp
 *.log
 

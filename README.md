@@ -21,12 +21,16 @@ A 2.5D couch multiplayer tank arena game built with **Godot 4.8**, **Blender 5.3
 - **122 Embedded `.glb` Assets:** 10 tanks, 70 modular arena prop variants, 37 projectiles/pickups/ability props, and 5 companion mini-tanks.
 - **Procedural Audio:** 37+ in-memory WAV sound effects with zero external audio files required.
 
-## How to Run
+## How to Run (One-Click Automatic)
 
-1. Install **Godot 4.3+** (built & tested with **Godot 4.8-stable**).
-2. Open `godot_project/project.godot` in Godot and let it import the embedded `.glb` assets on first launch.
-3. Press **Play (`F5`)** (or run `godot_project/run_game.bat` on Windows after updating the Godot path).
-4. Scan the **QR code** from any phone on the same Wi-Fi network — or click **`+ TEST ON PC (WASD)`** and **`+ AI FRIEND`** in the lobby to jump right in!
+1. Click **`<> Code` → `Download ZIP`** on GitHub and extract it (or `git pull` if you cloned it).
+2. Double-click **`PLAY.bat`** in the main folder!
+   - It **automatically finds Godot 4** on your PC (or **auto-downloads portable Godot 4.8** if you don't have it installed).
+   - It **automatically imports** all 3D models, textures, and scripts on first run (or after an update) with live progress.
+   - Then it launches straight into the game — zero manual setup or pressing F5!
+3. Scan the **QR code** from any phone on the same Wi-Fi network — or click **`+ TEST ON PC (WASD)`** and **`+ BOT`** in the lobby to jump right in!
+
+*(Prefer opening manually? You can still open `godot_project/project.godot` in Godot 4.8 and press `F5`.)*
 
 ## Project Structure
 
