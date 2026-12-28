@@ -42,6 +42,10 @@ var is_ai_bot := false
 var _ai_strafe_dir := 1.0
 var _ai_strafe_timer := 1.6
 var _ai_super_think := 2.0
+var _ai_last_pos := Vector3.ZERO
+var _ai_stuck_timer := 0.0
+var _ai_unstuck_left := 0.0
+var _ai_unstuck_dir := Vector3.BACK
 
 var max_hp := 4.0
 var hp := 4.0
@@ -131,21 +135,23 @@ func _ready() -> void:
 
 
 func _build_contact_shadow_and_dust() -> void:
-	# Soft grounded contact AO shadow directly underneath treads
+	# Tight contact AO shadow directly underneath treads (never an oversized dark oval!)
 	var cs_tex := ExplosionFactory.get_contact_shadow_texture()
 	if cs_tex != null:
 		_contact_shadow = MeshInstance3D.new()
 		var pm := PlaneMesh.new()
-		pm.size = Vector2(2.3, 2.7)
+		pm.size = Vector2(1.55, 1.82)
 		_contact_shadow.mesh = pm
-		_contact_shadow.position = Vector3(0.0, 0.028, 0.0)
+		_contact_shadow.position = Vector3(0.0, 0.022, 0.0)
 		_contact_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var cmat := StandardMaterial3D.new()
 		cmat.albedo_texture = cs_tex
+		cmat.albedo_color = Color(1.0, 1.0, 1.0, 0.22 if GraphicsSettings.current_tier == GraphicsSettings.Tier.PC_KILLER else 0.44)
 		cmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		_contact_shadow.material_override = cmat
 		add_child(_contact_shadow)
+		GraphicsSettings.tier_changed.connect(_on_lighting_tier_changed)
 
 	# Realistic tread dust plume kicking up behind moving tanks
 	_tread_dust = GPUParticles3D.new()
@@ -163,7 +169,8 @@ func _build_contact_shadow_and_dust() -> void:
 	pm2.gravity = Vector3(0, 0.55, 0)
 	pm2.scale_min = 0.45
 	pm2.scale_max = 1.15
-	pm2.color = Color(0.56, 0.46, 0.36, 0.36) if GameManager.map_id == GameManager.MapId.SCORCHED_BATTLEFIELD else Color(0.46, 0.46, 0.44, 0.28)
+	var dusty_map: bool = (GameManager.map_id == GameManager.MapId.FOREST_SAWMILL or GameManager.map_id == GameManager.MapId.RAIL_YARD or GameManager.map_id == GameManager.MapId.OUTPOST_BASTION)
+	pm2.color = Color(0.56, 0.46, 0.36, 0.36) if dusty_map else Color(0.46, 0.46, 0.44, 0.28)
 	_tread_dust.process_material = pm2
 	var qm := QuadMesh.new()
 	qm.size = Vector2(0.85, 0.85)
@@ -178,6 +185,12 @@ func _build_contact_shadow_and_dust() -> void:
 	qm.material = dmat
 	_tread_dust.draw_pass_1 = qm
 	add_child(_tread_dust)
+
+
+func _on_lighting_tier_changed(tier: int) -> void:
+	if _contact_shadow != null and is_instance_valid(_contact_shadow) and _contact_shadow.material_override is StandardMaterial3D:
+		var sm := _contact_shadow.material_override as StandardMaterial3D
+		sm.albedo_color = Color(1.0, 1.0, 1.0, 0.22 if tier == GraphicsSettings.Tier.PC_KILLER else 0.44)
 
 
 func _build_ability_reticles() -> void:
@@ -283,8 +296,19 @@ func _update_ability_reticle(show: bool, kind: String, dir: Vector3, mag: float)
 		var max_rng: float = 11.5 if tank_id != "slugger" else 4.5
 		var dist := clampf(mag, 0.30, 1.0) * max_rng
 		var land := global_position + flat * dist
-		land.x = clampf(land.x, -ArenaBuilder.HALF_W + 1.5, ArenaBuilder.HALF_W - 1.5)
-		land.z = clampf(land.z, -ArenaBuilder.HALF_D + 1.5, ArenaBuilder.HALF_D - 1.5)
+		var hw := 40.0
+		var hd := 30.0
+		var ar := get_tree().current_scene.find_child("Arena_IndustrialDepot", true, false)
+		if ar == null:
+			for ch in get_tree().current_scene.get_children():
+				if ch is ArenaBuilder:
+					ar = ch
+					break
+		if ar is ArenaBuilder:
+			hw = (ar as ArenaBuilder).arena_half_w
+			hd = (ar as ArenaBuilder).arena_half_d
+		land.x = clampf(land.x, -hw + 1.5, hw - 1.5)
+		land.z = clampf(land.z, -hd + 1.5, hd - 1.5)
 		_aim_ring_mesh.global_position = Vector3(land.x, 0.12, land.z)
 	else:
 		_aim_ring_mesh.visible = false
@@ -330,7 +354,19 @@ func _compute_ai_input(delta: float) -> Dictionary:
 		_ai_strafe_dir = -_ai_strafe_dir
 	_ai_super_think = maxf(0.0, _ai_super_think - delta)
 
+	# Stuck detector: if commanded movement moves <0.5m over 1.5s, reverse & turn away for 1.0s
+	if _ai_unstuck_left > 0.0:
+		_ai_unstuck_left -= delta
+		return {
+			"move": Vector2(_ai_unstuck_dir.x, _ai_unstuck_dir.z),
+			"aim": Vector2(_aim_dir.x, _aim_dir.z),
+			"fire": false,
+			"ability": false,
+			"ab_kind": "super",
+		}
+
 	var target: Node3D = null
+	var target_vel := Vector3.ZERO
 	var best_d := 999.0
 	if GameManager.match_mode == GameManager.MatchMode.ZOMBIES:
 		for zn in get_tree().get_nodes_in_group("zombies"):
@@ -339,45 +375,87 @@ func _compute_ai_input(delta: float) -> Dictionary:
 				if d < best_d:
 					best_d = d
 					target = zn as Node3D
+					if zn is CharacterBody3D:
+						target_vel = (zn as CharacterBody3D).velocity
 	else:
 		for tn in get_tree().get_nodes_in_group("tanks"):
 			if tn is TankController and (tn as TankController).player_id != player_id and (tn as TankController).is_alive():
+				if GameManager.is_friendly(player_id, (tn as TankController).player_id):
+					continue
 				var d := global_position.distance_to((tn as Node3D).global_position)
 				if d < best_d:
 					best_d = d
 					target = tn as Node3D
+					target_vel = (tn as TankController).velocity
+
+	var my_team: int = int(GameManager.players[player_id].get("team_id", 0)) if GameManager.players.has(player_id) else 0
+	var is_conquest := (GameManager.match_mode == GameManager.MatchMode.CONQUEST)
+	var is_attacker := is_conquest and (my_team == GameManager.conquest_attack_team)
+	var is_defender := is_conquest and (my_team == GameManager.conquest_defend_team)
+	var ring_pos := GameManager.conquest_ring_pos
+	var dist_to_ring := Vector2(global_position.x - ring_pos.x, global_position.z - ring_pos.z).length()
 
 	var move_v := Vector2.ZERO
 	var aim_v := Vector2(_aim_dir.x, _aim_dir.z)
 	var fire := false
 	var use_ability := false
 	var ab_kind := "super"
+	var want_dir := Vector3.ZERO
+
+	# Objective steering priority (Conquest Attackers rush ring; Defenders patrol/contest ring!)
+	if is_attacker and dist_to_ring > GameManager.conquest_ring_radius * 0.72:
+		var to_r := ring_pos - global_position
+		to_r.y = 0.0
+		want_dir = to_r.normalized()
+	elif is_defender:
+		var ring_threat := (GameManager.conquest_ring_status == "CAPTURING" or GameManager.conquest_ring_status == "CONTESTED" or GameManager.conquest_ring_progress > 2.0)
+		if ring_threat and dist_to_ring > GameManager.conquest_ring_radius * 0.6:
+			var to_r := ring_pos - global_position
+			to_r.y = 0.0
+			want_dir = to_r.normalized()
+		elif dist_to_ring > 11.5:
+			var to_r := ring_pos - global_position
+			to_r.y = 0.0
+			want_dir = to_r.normalized()
+		else:
+			var rad_v := global_position - ring_pos
+			rad_v.y = 0.0
+			if rad_v.length_squared() > 0.1:
+				want_dir = rad_v.normalized().cross(Vector3.UP) * _ai_strafe_dir
 
 	if target != null:
-		var to_t := target.global_position - global_position
+		# Basic target velocity leading with slight intentional spread so fights stay fair!
+		var tpos := target.global_position
+		var dist_now := global_position.distance_to(tpos)
+		var lead_t := clampf(dist_now / maxf(12.0, proj_speed), 0.0, 0.55)
+		var predicted := tpos + Vector3(target_vel.x, 0.0, target_vel.z) * lead_t * 0.75
+		var to_t := predicted - global_position
 		to_t.y = 0.0
-		var dist := to_t.length()
-		var dir := to_t.normalized() if dist > 0.1 else Vector3.FORWARD
-		aim_v = Vector2(dir.x, dir.z)
-		fire = dist <= 19.5
+		var dir := to_t.normalized() if to_t.length_squared() > 0.01 else Vector3.FORWARD
+		# Slight intentional spread (~4.2 deg)
+		var spread_dir := dir.rotated(Vector3.UP, randf_range(-0.072, 0.072))
+		aim_v = Vector2(spread_dir.x, spread_dir.z)
 
-		# Ideal engagement band: kite back from zombies if too close, strafe mid-range, advance if far
-		var side := dir.cross(Vector3.UP).normalized() * _ai_strafe_dir
-		var want_dir := Vector3.ZERO
-		var ideal_min := 5.5 if GameManager.match_mode == GameManager.MatchMode.ZOMBIES else 6.5
-		var ideal_max := 10.5 if GameManager.match_mode == GameManager.MatchMode.ZOMBIES else 12.0
-		if dist < ideal_min:
-			want_dir = (-dir * 0.85 + side * 0.55).normalized()
-		elif dist > ideal_max:
-			want_dir = (dir * 0.85 + side * 0.35).normalized()
-		else:
-			want_dir = side * 0.72
+		# Combat IQ: LOS raycast + don't shoot if a teammate is in the barrel line!
+		if dist_now <= 23.0 and _ai_has_clean_shot(dir, dist_now):
+			fire = true
 
-		var steer := _ai_steer_obstacles(want_dir)
-		move_v = Vector2(steer.x, steer.z)
+		# Movement if not overriding with Conquest objective sprint
+		if want_dir.length_squared() < 0.04:
+			var side := dir.cross(Vector3.UP).normalized() * _ai_strafe_dir
+			var low_hp := (hp / maxf(1.0, max_hp)) <= 0.35 and GameManager.match_mode != GameManager.MatchMode.ZOMBIES
+			var ideal_min := 5.5 if GameManager.match_mode == GameManager.MatchMode.ZOMBIES else 7.0
+			var ideal_max := 10.5 if GameManager.match_mode == GameManager.MatchMode.ZOMBIES else 14.0
+			if low_hp and dist_now < 14.0:
+				want_dir = (-dir * 0.85 + side * 0.55).normalized()
+			elif dist_now < ideal_min:
+				want_dir = (-dir * 0.82 + side * 0.58).normalized()
+			elif dist_now > ideal_max:
+				want_dir = (dir * 0.85 + side * 0.35).normalized()
+			else:
+				want_dir = side * 0.78
 
-		# Use Super / Ultra smartly when ready and target is in sweet spot
-		if _ai_super_think <= 0.0 and dist <= 12.5 and GameManager.players.has(player_id):
+		if _ai_super_think <= 0.0 and dist_now <= 13.5 and fire and GameManager.players.has(player_id):
 			var s: Dictionary = GameManager.players[player_id]
 			if bool(s.ultra_ready) and tank_id != "burster":
 				use_ability = true
@@ -388,7 +466,6 @@ func _compute_ai_input(delta: float) -> Dictionary:
 				ab_kind = "super"
 				_ai_super_think = 2.2
 	elif GameManager.match_mode == GameManager.MatchMode.ZOMBIES:
-		# Between waves / no zombies: regroup gently near the closest human teammate
 		var buddy: Node3D = null
 		var bd := 999.0
 		for tn in get_tree().get_nodes_in_group("tanks"):
@@ -400,9 +477,25 @@ func _compute_ai_input(delta: float) -> Dictionary:
 		if buddy != null and bd > 4.8:
 			var to_b := buddy.global_position - global_position
 			to_b.y = 0.0
-			var sb := _ai_steer_obstacles(to_b.normalized())
-			move_v = Vector2(sb.x, sb.z)
+			want_dir = to_b.normalized()
+
+	if want_dir.length_squared() > 0.04:
+		var steer := _ai_steer_obstacles(want_dir.normalized())
+		move_v = Vector2(steer.x, steer.z)
+		if target == null:
 			aim_v = move_v
+		# Track stuck progress
+		_ai_stuck_timer += delta
+		if _ai_stuck_timer >= 1.5:
+			var moved := Vector2(global_position.x - _ai_last_pos.x, global_position.z - _ai_last_pos.z).length()
+			_ai_last_pos = global_position
+			_ai_stuck_timer = 0.0
+			if moved < 0.5:
+				_ai_unstuck_left = 1.0
+				_ai_unstuck_dir = (-steer).rotated(Vector3.UP, deg_to_rad(55.0 * _ai_strafe_dir)).normalized()
+	else:
+		_ai_last_pos = global_position
+		_ai_stuck_timer = 0.0
 
 	return {
 		"move": move_v,
@@ -413,21 +506,48 @@ func _compute_ai_input(delta: float) -> Dictionary:
 	}
 
 
+func _ai_has_clean_shot(dir: Vector3, dist: float) -> bool:
+	var space := get_world_3d().direct_space_state
+	var origin := global_position + Vector3(0.0, 0.65, 0.0)
+	var exclude: Array[RID] = [get_rid()]
+	# 1. Check solid cover/walls blocking LOS (layer 1 = solid indestructible)
+	var q_wall := PhysicsRayQueryParameters3D.create(origin, origin + dir * maxf(0.8, dist - 0.9), 1, exclude)
+	if not space.intersect_ray(q_wall).is_empty():
+		return false
+	# 2. Do not fire if a friendly teammate is directly in the barrel line!
+	for tn in get_tree().get_nodes_in_group("tanks"):
+		if tn is TankController and (tn as TankController).player_id != player_id and (tn as TankController).is_alive():
+			if GameManager.is_friendly(player_id, (tn as TankController).player_id):
+				var rel := (tn as Node3D).global_position - global_position
+				rel.y = 0.0
+				var proj := rel.dot(dir)
+				if proj > 0.4 and proj < dist and (rel - dir * proj).length() < 1.25:
+					return false
+	return true
+
+
 func _ai_steer_obstacles(desired_dir: Vector3) -> Vector3:
 	if desired_dir.length_squared() < 0.01:
 		return Vector3.ZERO
 	var space := get_world_3d().direct_space_state
 	var origin := global_position + Vector3(0.0, 0.55, 0.0)
 	var exclude: Array[RID] = [get_rid()]
-	var q_fwd := PhysicsRayQueryParameters3D.create(origin, origin + desired_dir * 2.4, 1 | 8, exclude)
+	# Multi-raycast whisker avoidance (0, +-28, +-58, +-92 deg, 3.2m feelers)
+	var q_fwd := PhysicsRayQueryParameters3D.create(origin, origin + desired_dir * 3.2, 1 | 8, exclude)
 	if space.intersect_ray(q_fwd).is_empty():
 		return desired_dir
-	for deg in [35.0, -35.0, 68.0, -68.0, 105.0, -105.0]:
+	var best_dir := desired_dir
+	var best_score := -1.0
+	for deg in [28.0, -28.0, 58.0, -58.0, 92.0, -92.0]:
 		var cand := desired_dir.rotated(Vector3.UP, deg_to_rad(deg)).normalized()
-		var qc := PhysicsRayQueryParameters3D.create(origin, origin + cand * 2.4, 1 | 8, exclude)
-		if space.intersect_ray(qc).is_empty():
-			return cand
-	return desired_dir
+		var qc := PhysicsRayQueryParameters3D.create(origin, origin + cand * 3.2, 1 | 8, exclude)
+		var hit := space.intersect_ray(qc)
+		var clearance := 3.2 if hit.is_empty() else origin.distance_to(hit.position)
+		var score := clearance + cand.dot(desired_dir) * 0.65
+		if score > best_score:
+			best_score = score
+			best_dir = cand
+	return best_dir
 
 
 func _compute_local_aabb(node: Node, xform: Transform3D) -> AABB:
@@ -979,6 +1099,8 @@ func try_trigger_specific_ability(kind: String, aim_dir: Vector3) -> void:
 func take_damage(amount: float, attacker_id: int) -> void:
 	if not _alive or _shield_timer > 0.0 or GameManager.phase != GameManager.Phase.PLAYING:
 		return
+	if attacker_id > 0 and attacker_id != player_id and GameManager.is_friendly(attacker_id, player_id):
+		return
 	var prev_hp := hp
 	hp = maxf(0.0, hp - amount)
 	var dealt := prev_hp - hp
@@ -994,7 +1116,19 @@ func take_damage(amount: float, attacker_id: int) -> void:
 		_alive = false
 		_update_ability_reticle(false, "super", Vector3.FORWARD, 0.0)
 		set_shop_preview("")
-		_respawn_timer = 9999.0 if (GameManager.match_mode == GameManager.MatchMode.LAST_TANK_STANDING or GameManager.match_mode == GameManager.MatchMode.ZOMBIES) else RESPAWN_TIME
+		if GameManager.match_mode == GameManager.MatchMode.LAST_TANK_STANDING or GameManager.match_mode == GameManager.MatchMode.ZOMBIES:
+			_respawn_timer = 9999.0
+		elif GameManager.match_mode == GameManager.MatchMode.TDM:
+			_respawn_timer = 2.5
+		elif GameManager.match_mode == GameManager.MatchMode.CONQUEST:
+			var my_t: int = int(GameManager.players[player_id].get("team_id", 0)) if GameManager.players.has(player_id) else 0
+			if my_t == GameManager.conquest_defend_team:
+				_respawn_timer = 4.5
+			else:
+				# Check remaining tickets BEFORE record_kill decrements 1
+				_respawn_timer = 3.0 if GameManager.conquest_tickets > 1 else 9999.0
+		else:
+			_respawn_timer = RESPAWN_TIME
 		visible = false
 		set_deferred("collision_layer", 0)
 		ExplosionFactory.explode(global_position, 2.8, 0.0, 6.0, attacker_id, player_color, 0.6, 1.0, true)
@@ -1071,7 +1205,7 @@ func respawn(override_xform: Variant = null) -> void:
 	_stun_timer = 0.0
 	_slow_factor = 1.0
 	_slow_timer = 0.0
-	_shield_timer = SPAWN_SHIELD_TIME
+	_shield_timer = 1.5 if GameManager.match_mode == GameManager.MatchMode.TDM else SPAWN_SHIELD_TIME
 	_ram_timer = 0.0
 	visible = true
 	global_transform = xf

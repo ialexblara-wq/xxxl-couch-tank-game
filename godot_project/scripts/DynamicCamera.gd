@@ -7,8 +7,8 @@ extends Camera3D
 @export var pitch_deg := 57.0
 @export var base_fov := 28.0
 @export var min_distance := 22.0
-@export var max_distance := 58.0
-@export var arena_half_extents := Vector2(24.0, 18.0)
+@export var max_distance := 88.0
+@export var arena_half_extents := Vector2(40.0, 30.0)
 @export var pad_margin := 10.5
 @export var follow_lerp := 4.5
 
@@ -36,7 +36,7 @@ func set_tracked_tanks(tanks: Array[TankController]) -> void:
 
 func set_lobby_overview() -> void:
 	_target_focus = Vector3(0.0, 0.0, 0.0)
-	_target_dist = 52.0
+	_target_dist = clampf(maxf(arena_half_extents.x * 1.95, arena_half_extents.y * 2.55), 52.0, max_distance)
 
 
 func add_shake(amount: float, dir: Vector3 = Vector3.ZERO) -> void:
@@ -132,3 +132,9 @@ func _apply_transform(weight: float) -> void:
 			kick += _shake_dir * shake_pow * 0.16
 		global_position += kick
 	rotation_degrees = Vector3(-pitch_deg, 0.0, 0.0)
+	# On PC Killer, tighten directional shadow frustum dynamically to hug camera framing
+	if GraphicsSettings.current_tier == GraphicsSettings.Tier.PC_KILLER:
+		var tight_dist := clampf(_target_dist + 22.0, 42.0, 96.0)
+		for node in get_tree().get_nodes_in_group("graphics_sun"):
+			if node is DirectionalLight3D:
+				(node as DirectionalLight3D).directional_shadow_max_distance = tight_dist

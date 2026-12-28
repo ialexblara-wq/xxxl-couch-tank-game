@@ -13,8 +13,16 @@ signal kill_feed_event(killer_id: int, killer_tank: String, victim_id: int, vict
 signal stats_updated
 
 enum Phase { LOBBY, COUNTDOWN, PLAYING, ROUND_OVER, MATCH_OVER }
-enum MatchMode { LAST_TANK_STANDING, DEATHMATCH, KING_OF_THE_HILL, ZOMBIES }
-enum MapId { INDUSTRIAL_YARD, SCORCHED_BATTLEFIELD }
+enum MatchMode { LAST_TANK_STANDING, DEATHMATCH, KING_OF_THE_HILL, ZOMBIES, TDM, CONQUEST }
+enum MapId { FOREST_SAWMILL, OUTPOST_BASTION, RAIL_YARD, INDUSTRIAL_YARD }
+
+const TEAM_NAMES := ["RED", "BLUE", "PURPLE", "YELLOW"]
+const TEAM_COLORS := [
+	Color("#ef4444"), # Team 0 Red
+	Color("#3b82f6"), # Team 1 Blue
+	Color("#a855f7"), # Team 2 Purple
+	Color("#facc15"), # Team 3 Yellow
+]
 
 const PLAYER_COLORS := [
 	Color("#ff4d4d"), # P1 Red
@@ -120,16 +128,31 @@ const TANK_ROSTER := [
 	},
 ]
 
-const MAX_PLAYERS := 8
+const MAX_PLAYERS := 12
 const COUNTDOWN_DURATION := 3.4
 const ROUND_OVER_DURATION := 4.0
 
 var phase: int = Phase.LOBBY
-var match_mode: int = MatchMode.LAST_TANK_STANDING
-var map_id: int = MapId.INDUSTRIAL_YARD
+var match_mode: int = MatchMode.TDM
+var map_id: int = MapId.FOREST_SAWMILL
+var team_count: int = 2          # 2, 3, or 4 for TDM (Conquest always 2)
+var friendly_fire: bool = false
+var target_score: int = 20       # Shared custom ticket/kill/round limit (1-999)
 var rounds_to_win: int = 2       # BO3=2, BO5=3
 var dm_duration_sec: int = 180   # 120 / 180 / 300
 var koth_target_score: int = 30  # 20 / 30 / 45
+
+# Team / Conquest live match state
+var team_scores: Array[int] = [0, 0, 0, 0]
+var conquest_attack_team: int = 0
+var conquest_defend_team: int = 1
+var conquest_tickets: int = 15
+var conquest_ring_progress: float = 0.0
+var conquest_ring_checkpoint: float = 0.0
+var conquest_ring_status: String = "DEFENDING"
+var conquest_ring_pos: Vector3 = Vector3(22.0, 0.0, 0.0)
+var conquest_ring_radius: float = 5.4
+var conquest_swap_sides_after_round: bool = false
 
 var round_number: int = 1
 var phase_timer: float = 0.0
@@ -158,7 +181,74 @@ func get_tank_info(tank_id: String) -> Dictionary:
 
 
 func get_player_color(player_id: int) -> Color:
+	if is_team_mode() and players.has(player_id):
+		var tid: int = clampi(int(players[player_id].get("team_id", 0)), 0, 3)
+		return TEAM_COLORS[tid]
 	return PLAYER_COLORS[(player_id - 1) % PLAYER_COLORS.size()]
+
+
+func get_team_color(team_id: int) -> Color:
+	return TEAM_COLORS[clampi(team_id, 0, 3)]
+
+
+func get_team_name(team_id: int) -> String:
+	return TEAM_NAMES[clampi(team_id, 0, 3)]
+
+
+func is_team_mode() -> bool:
+	return match_mode == MatchMode.TDM or match_mode == MatchMode.CONQUEST
+
+
+func active_team_count() -> int:
+	if match_mode == MatchMode.CONQUEST:
+		return 2
+	return clampi(team_count, 2, 4)
+
+
+func max_per_team() -> int:
+	return maxi(2, int(ceilf(float(MAX_PLAYERS) / float(active_team_count()))))
+
+
+func is_friendly(attacker_id: int, victim_id: int) -> bool:
+	if attacker_id == victim_id:
+		return true
+	if attacker_id <= 0 or victim_id <= 0:
+		return false
+	if match_mode == MatchMode.ZOMBIES:
+		return true
+	if is_team_mode() and not friendly_fire:
+		if players.has(attacker_id) and players.has(victim_id):
+			return int(players[attacker_id].get("team_id", -1)) == int(players[victim_id].get("team_id", -2))
+	return false
+
+
+func get_team_member_ids(team_id: int) -> Array[int]:
+	var out: Array[int] = []
+	for pid in players:
+		if int(players[pid].get("team_id", 0)) == team_id:
+			out.append(int(pid))
+	out.sort()
+	return out
+
+
+func _pick_smallest_team(exclude_team: int = -1) -> int:
+	var best_t := 0
+	var best_c := 999
+	for t in range(active_team_count()):
+		if t == exclude_team:
+			continue
+		var c := get_team_member_ids(t).size()
+		if c < best_c:
+			best_c = c
+			best_t = t
+	return best_t
+
+
+func _sync_all_player_colors() -> void:
+	for pid in players:
+		var s: Dictionary = players[pid]
+		var col := get_player_color(int(pid))
+		s.color = "#" + col.to_html(false)
 
 
 func get_phase_name() -> String:
@@ -177,7 +267,9 @@ func get_mode_name() -> String:
 		MatchMode.DEATHMATCH: return "dm"
 		MatchMode.KING_OF_THE_HILL: return "koth"
 		MatchMode.ZOMBIES: return "zombies"
-	return "lts"
+		MatchMode.TDM: return "tdm"
+		MatchMode.CONQUEST: return "conquest"
+	return "tdm"
 
 
 func get_mode_label() -> String:
@@ -186,23 +278,142 @@ func get_mode_label() -> String:
 		MatchMode.DEATHMATCH: return "DEATHMATCH"
 		MatchMode.KING_OF_THE_HILL: return "KING OF THE HILL"
 		MatchMode.ZOMBIES: return "ZOMBIES CO-OP"
-	return "LAST TANK STANDING"
+		MatchMode.TDM: return "TEAM DEATHMATCH"
+		MatchMode.CONQUEST: return "CONQUEST"
+	return "TEAM DEATHMATCH"
+
+
+func get_target_label() -> String:
+	match match_mode:
+		MatchMode.TDM: return "Kills to Win:"
+		MatchMode.CONQUEST: return "Attacker Tickets:"
+		MatchMode.LAST_TANK_STANDING: return "Rounds to Win:"
+		MatchMode.KING_OF_THE_HILL: return "Target Score:"
+		MatchMode.DEATHMATCH: return "Time (sec):"
+		MatchMode.ZOMBIES: return "Start Lives:"
+	return "Score Limit:"
+
+
+func set_target_score(val: int) -> void:
+	target_score = clampi(val, 1, 999)
+	match match_mode:
+		MatchMode.LAST_TANK_STANDING:
+			rounds_to_win = target_score
+		MatchMode.KING_OF_THE_HILL:
+			koth_target_score = target_score
+		MatchMode.DEATHMATCH:
+			dm_duration_sec = target_score
+		MatchMode.CONQUEST:
+			conquest_tickets = target_score
+	match_config_changed.emit()
+
+
+func set_team_count(cnt: int) -> void:
+	var new_c := clampi(cnt, 2, 4)
+	if match_mode == MatchMode.CONQUEST:
+		new_c = 2
+	team_count = new_c
+	# Default: 2 bots on Purple (2) and 2 bots on Yellow (3) when 3-4 teams are enabled!
+	if match_mode == MatchMode.TDM:
+		if team_count >= 3 and get_team_member_ids(2).is_empty():
+			add_bot_to_team(2)
+			add_bot_to_team(2)
+		if team_count >= 4 and get_team_member_ids(3).is_empty():
+			add_bot_to_team(3)
+			add_bot_to_team(3)
+	# Reassign anyone stranded on a disabled team
+	for pid in players.keys():
+		if int(players[pid].get("team_id", 0)) >= active_team_count():
+			var dest := _pick_smallest_team()
+			players[pid].team_id = dest
+	_sync_all_player_colors()
+	roster_changed.emit()
+	match_config_changed.emit()
+
+
+func assign_player_team(player_id: int, new_team: int) -> bool:
+	if not players.has(player_id):
+		return false
+	var target_t := clampi(new_team, 0, active_team_count() - 1)
+	var cur_t: int = int(players[player_id].get("team_id", 0))
+	if cur_t == target_t:
+		return true
+	var members := get_team_member_ids(target_t)
+	if members.size() >= max_per_team():
+		# Smart Bot Displacement: bump a bot from the target team to the smallest active team!
+		var bot_to_bump := -1
+		for mpid in members:
+			if bool(players[mpid].get("is_ai", false)):
+				bot_to_bump = mpid
+				break
+		if bot_to_bump < 0:
+			return false
+		var alt := _pick_smallest_team(target_t)
+		if get_team_member_ids(alt).size() >= max_per_team():
+			return false
+		players[bot_to_bump].team_id = alt
+	players[player_id].team_id = target_t
+	_sync_all_player_colors()
+	player_updated.emit(player_id)
+	roster_changed.emit()
+	return true
+
+
+func add_bot_to_team(team_id: int) -> Dictionary:
+	var tid := clampi(team_id, 0, active_team_count() - 1)
+	if get_team_member_ids(tid).size() >= max_per_team():
+		return {}
+	var sess := add_ai_player("")
+	if not sess.is_empty():
+		sess.team_id = tid
+		_sync_all_player_colors()
+		player_updated.emit(int(sess.player_id))
+		roster_changed.emit()
+	return sess
+
+
+func remove_bot_from_team(team_id: int) -> bool:
+	var target_pid := -1
+	for pid in players:
+		var s: Dictionary = players[pid]
+		if bool(s.get("is_ai", false)) and int(s.get("team_id", 0)) == team_id and int(pid) > target_pid:
+			target_pid = int(pid)
+	if target_pid < 0:
+		return false
+	var tok: String = str(players[target_pid].get("token", ""))
+	if tok != "":
+		_token_to_id.erase(tok)
+	players.erase(target_pid)
+	roster_changed.emit()
+	return true
 
 
 func get_map_label() -> String:
-	if map_id == MapId.SCORCHED_BATTLEFIELD:
-		return "SCORCHED BATTLEFIELD"
-	return "INDUSTRIAL YARD"
+	match map_id:
+		MapId.FOREST_SAWMILL:
+			return "FOREST SAWMILL (XXXXL)"
+		MapId.OUTPOST_BASTION:
+			return "OUTPOST BASTION (XXXXL)"
+		MapId.RAIL_YARD:
+			return "RAIL YARD (XXXXL)"
+		_:
+			return "INDUSTRIAL YARD"
 
 
 func get_map_name() -> String:
-	if map_id == MapId.SCORCHED_BATTLEFIELD:
-		return "scorched"
-	return "industrial"
+	match map_id:
+		MapId.FOREST_SAWMILL:
+			return "forest"
+		MapId.OUTPOST_BASTION:
+			return "outpost"
+		MapId.RAIL_YARD:
+			return "railyard"
+		_:
+			return "industrial"
 
 
 func set_map_id(new_map: int) -> void:
-	var clamped := clampi(new_map, MapId.INDUSTRIAL_YARD, MapId.SCORCHED_BATTLEFIELD)
+	var clamped := clampi(new_map, MapId.FOREST_SAWMILL, MapId.INDUSTRIAL_YARD)
 	if clamped == map_id:
 		return
 	map_id = clamped
@@ -211,8 +422,13 @@ func set_map_id(new_map: int) -> void:
 
 
 func set_map_by_name(mname: String) -> void:
-	if "scorch" in mname.to_lower():
-		set_map_id(MapId.SCORCHED_BATTLEFIELD)
+	var low := mname.to_lower()
+	if "forest" in low or "saw" in low:
+		set_map_id(MapId.FOREST_SAWMILL)
+	elif "outpost" in low or "bastion" in low:
+		set_map_id(MapId.OUTPOST_BASTION)
+	elif "rail" in low:
+		set_map_id(MapId.RAIL_YARD)
 	else:
 		set_map_id(MapId.INDUSTRIAL_YARD)
 
@@ -229,9 +445,26 @@ func get_host_player_id() -> int:
 
 
 func set_match_mode(mode: int) -> void:
-	match_mode = clampi(mode, MatchMode.LAST_TANK_STANDING, MatchMode.ZOMBIES)
+	match_mode = clampi(mode, MatchMode.LAST_TANK_STANDING, MatchMode.CONQUEST)
+	match match_mode:
+		MatchMode.TDM:
+			target_score = 20
+		MatchMode.CONQUEST:
+			team_count = 2
+			target_score = 15
+			conquest_tickets = 15
+		MatchMode.LAST_TANK_STANDING:
+			target_score = rounds_to_win
+		MatchMode.KING_OF_THE_HILL:
+			target_score = koth_target_score
+		MatchMode.DEATHMATCH:
+			target_score = dm_duration_sec
+		_:
+			target_score = 3
+	_sync_all_player_colors()
 	AudioManager.play("tank_switch", -3.0, 1.1)
 	match_config_changed.emit()
+	roster_changed.emit()
 
 
 func set_match_mode_by_name(mname: String) -> void:
@@ -239,6 +472,8 @@ func set_match_mode_by_name(mname: String) -> void:
 		"dm", "deathmatch": set_match_mode(MatchMode.DEATHMATCH)
 		"koth", "king_of_the_hill": set_match_mode(MatchMode.KING_OF_THE_HILL)
 		"zombies", "zombie", "coop": set_match_mode(MatchMode.ZOMBIES)
+		"tdm", "team_deathmatch": set_match_mode(MatchMode.TDM)
+		"conquest", "defend": set_match_mode(MatchMode.CONQUEST)
 		_: set_match_mode(MatchMode.LAST_TANK_STANDING)
 
 
@@ -303,9 +538,11 @@ func register_or_reconnect(token: String, player_name: String, preferred_tank: S
 		tank_id = get_tank_info(preferred_tank).id
 
 	var tinfo := get_tank_info(tank_id)
-	var col := get_player_color(new_id)
+	var assign_team := _pick_smallest_team()
+	var col := get_team_color(assign_team) if is_team_mode() else get_player_color(new_id)
 	var session := {
 		"player_id": new_id,
+		"team_id": assign_team,
 		"token": final_token,
 		"name": player_name.substr(0, 14) if player_name != "" else "P%d" % new_id,
 		"color": "#" + col.to_html(false),
@@ -517,12 +754,18 @@ func record_kill(victim_id: int, killer_id: int) -> void:
 		var k: Dictionary = players[killer_id]
 		killer_tank = str(k.tank)
 		k.kills = int(k.kills) + 1
-		if match_mode == MatchMode.DEATHMATCH:
+		if match_mode == MatchMode.DEATHMATCH or match_mode == MatchMode.TDM or match_mode == MatchMode.CONQUEST:
 			k.score = int(k.kills)
+		if match_mode == MatchMode.TDM and not is_friendly(killer_id, victim_id):
+			var kteam: int = clampi(int(k.get("team_id", 0)), 0, 3)
+			team_scores[kteam] += 1
 		if not bool(k.ultra_ready):
 			var req_k: int = int(k.get("ultra_req_kills", 1))
 			k.ultra_kills = mini(req_k, int(k.get("ultra_kills", 0)) + 1)
 			_check_ultra_unlock(k)
+	if match_mode == MatchMode.CONQUEST and players.has(victim_id):
+		if int(players[victim_id].get("team_id", 0)) == conquest_attack_team:
+			conquest_tickets = maxi(0, conquest_tickets - 1)
 	kill_feed_event.emit(killer_id, killer_tank, victim_id, victim_tank)
 	stats_updated.emit()
 
@@ -637,6 +880,13 @@ func start_match() -> void:
 	if players.is_empty():
 		add_local_player("cowboy")
 	round_number = 1
+	team_scores = [0, 0, 0, 0]
+	conquest_attack_team = 0
+	conquest_defend_team = 1
+	conquest_tickets = target_score if match_mode == MatchMode.CONQUEST else 15
+	conquest_ring_progress = 0.0
+	conquest_ring_checkpoint = 0.0
+	conquest_ring_status = "DEFENDING"
 	zombie_wave = 0
 	zombie_buy_phase = false
 	zombie_buy_timer = 0.0
@@ -684,7 +934,15 @@ func finish_round(winner_id: int, label_override: String = "") -> void:
 	round_winner_id = winner_id
 	next_after_round_is_match_over = false
 
-	if match_mode == MatchMode.LAST_TANK_STANDING:
+	if match_mode == MatchMode.TDM:
+		round_winner_text = label_override if label_override != "" else "TEAM VICTORY!"
+		match_winner_id = winner_id
+		next_after_round_is_match_over = true
+	elif match_mode == MatchMode.CONQUEST:
+		round_winner_text = label_override if label_override != "" else "CONQUEST COMPLETE!"
+		match_winner_id = winner_id
+		next_after_round_is_match_over = true
+	elif match_mode == MatchMode.LAST_TANK_STANDING:
 		if winner_id > 0 and players.has(winner_id):
 			players[winner_id].round_wins = int(players[winner_id].round_wins) + 1
 			players[winner_id].score = int(players[winner_id].round_wins)
@@ -729,6 +987,13 @@ func return_to_lobby() -> void:
 	phase = Phase.LOBBY
 	phase_timer = 0.0
 	round_number = 1
+	team_scores = [0, 0, 0, 0]
+	conquest_attack_team = 0
+	conquest_defend_team = 1
+	conquest_tickets = target_score if match_mode == MatchMode.CONQUEST else 15
+	conquest_ring_progress = 0.0
+	conquest_ring_checkpoint = 0.0
+	conquest_ring_status = "DEFENDING"
 	zombie_wave = 0
 	zombie_buy_phase = false
 	zombie_buy_timer = 0.0

@@ -147,9 +147,13 @@ func apply_85_15_realism_pbr(node: Node) -> void:
 						# Leave cutout signs / chain-link fences / glass clean
 						pass
 					else:
-						if sm.metallic >= 0.55:
-							sm.roughness = clampf(sm.roughness, 0.26, 0.46)
-							sm.metallic_specular = 0.78
+						var mlow: String = sm.resource_name.to_lower()
+						var is_worn_metal: bool = (sm.metallic >= 0.55) or ("steel" in mlow) or ("rail" in mlow) or ("iron" in mlow) or ("gunmetal" in mlow) or ("chrome" in mlow)
+						if is_worn_metal:
+							sm.roughness = clampf(sm.roughness, 0.35, 0.48)
+							sm.metallic_specular = 0.84
+							if sm.metallic < 0.65 and ("rail" in mlow or "steel" in mlow or "iron" in mlow):
+								sm.metallic = 0.72
 						else:
 							sm.roughness = maxf(sm.roughness, 0.68)
 							sm.metallic_specular = 0.22

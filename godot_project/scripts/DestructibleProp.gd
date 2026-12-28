@@ -17,6 +17,7 @@ var custom_colliders: Array[Dictionary] = []
 ## Live prop regeneration: arena cover regrows intact after regen_delay seconds once destroyed
 @export var enable_regen := true
 @export var regen_delay := 22.0
+var skip_realism_override := false
 
 var hp := 20.0
 var state := 0  # 0=intact, 1=cracked, 2=rubble
@@ -86,7 +87,8 @@ func _spawn_variant_meshes() -> void:
 		if sc != null:
 			_intact_node = sc.instantiate()
 			_intact_node.name = "MeshIntact"
-			ExplosionFactory.apply_85_15_realism_pbr(_intact_node)
+			if not skip_realism_override:
+				ExplosionFactory.apply_85_15_realism_pbr(_intact_node)
 			add_child(_intact_node)
 			if is_destructible or is_floor_pad:
 				_strip_embedded_static_cols(_intact_node)

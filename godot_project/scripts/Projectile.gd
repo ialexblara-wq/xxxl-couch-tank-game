@@ -488,8 +488,8 @@ func _on_body_entered(body: Node) -> void:
 		var tank := body as TankController
 		if tank.player_id == owner_player_id:
 			return
-		if GameManager.match_mode == GameManager.MatchMode.ZOMBIES and owner_player_id > 0:
-			return # No friendly fire in Co-op Zombies!
+		if owner_player_id > 0 and GameManager.is_friendly(owner_player_id, tank.player_id):
+			return # Friendly fire OFF in team modes & Co-op Zombies!
 		var key := tank.get_instance_id()
 		if _hit_ids.has(key):
 			return

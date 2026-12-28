@@ -22,6 +22,11 @@ var _hint_label: Label
 var _mode_pills_row: HBoxContainer
 var _map_pills_row: HBoxContainer
 var _opt_pills_row: HBoxContainer
+var _team_bar: HBoxContainer
+var _team_count_row: HBoxContainer
+var _team_roster_row: HBoxContainer
+var _target_lbl: Label
+var _target_spin: SpinBox
 var _lighting_pills_row: HBoxContainer
 var _start_btn: Button
 var _mute_btn: Button
@@ -258,6 +263,35 @@ func _build_ui() -> void:
 	_opt_pills_row.add_theme_constant_override("separation", 6)
 	mode_bar.add_child(_opt_pills_row)
 
+	# Customizable Ticket / Score Limit SpinBox + Team Count + Per-Team Bot Controls
+	_team_bar = HBoxContainer.new()
+	_team_bar.add_theme_constant_override("separation", 12)
+	pv.add_child(_team_bar)
+
+	_target_lbl = Label.new()
+	_target_lbl.text = "Kills to Win:"
+	_target_lbl.add_theme_font_size_override("font_size", 15)
+	_target_lbl.add_theme_color_override("font_color", Color("#facc15"))
+	_team_bar.add_child(_target_lbl)
+
+	_target_spin = SpinBox.new()
+	_target_spin.min_value = 1
+	_target_spin.max_value = 999
+	_target_spin.step = 1
+	_target_spin.value = GameManager.target_score
+	_target_spin.custom_minimum_size = Vector2(92, 34)
+	_target_spin.value_changed.connect(func(v: float): GameManager.set_target_score(int(v)))
+	_team_bar.add_child(_target_spin)
+
+	_team_count_row = HBoxContainer.new()
+	_team_count_row.add_theme_constant_override("separation", 6)
+	_team_bar.add_child(_team_count_row)
+
+	_team_roster_row = HBoxContainer.new()
+	_team_roster_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_team_roster_row.add_theme_constant_override("separation", 8)
+	_team_bar.add_child(_team_roster_row)
+
 	# Bottom action bar
 	var btn_row := HBoxContainer.new()
 	btn_row.add_theme_constant_override("separation", 14)
@@ -331,9 +365,11 @@ func _refresh_mode_bar() -> void:
 		ch.queue_free()
 
 	var modes := [
-		["LAST TANK STANDING", GameManager.MatchMode.LAST_TANK_STANDING],
-		["DEATHMATCH", GameManager.MatchMode.DEATHMATCH],
-		["KING OF THE HILL", GameManager.MatchMode.KING_OF_THE_HILL],
+		["TDM", GameManager.MatchMode.TDM],
+		["CONQUEST", GameManager.MatchMode.CONQUEST],
+		["LTS", GameManager.MatchMode.LAST_TANK_STANDING],
+		["DM", GameManager.MatchMode.DEATHMATCH],
+		["KOTH", GameManager.MatchMode.KING_OF_THE_HILL],
 		["ZOMBIES", GameManager.MatchMode.ZOMBIES],
 	]
 	for item in modes:
@@ -345,14 +381,39 @@ func _refresh_mode_bar() -> void:
 
 	if _map_pills_row != null:
 		var maps := [
-			["INDUSTRIAL YARD", GameManager.MapId.INDUSTRIAL_YARD],
-			["SCORCHED BATTLEFIELD", GameManager.MapId.SCORCHED_BATTLEFIELD],
+			["FOREST", GameManager.MapId.FOREST_SAWMILL],
+			["OUTPOST", GameManager.MapId.OUTPOST_BASTION],
+			["RAIL YARD", GameManager.MapId.RAIL_YARD],
+			["INDUSTRIAL", GameManager.MapId.INDUSTRIAL_YARD],
 		]
 		for mp in maps:
 			var map_val: int = int(mp[1])
 			var mb := _make_pill(str(mp[0]), GameManager.map_id == map_val, Color("#22c55e"))
 			mb.pressed.connect(func(): GameManager.set_map_id(map_val))
 			_map_pills_row.add_child(mb)
+
+	if _target_lbl != null and _target_spin != null:
+		_target_lbl.text = GameManager.get_target_label()
+		if int(_target_spin.value) != GameManager.target_score:
+			_target_spin.set_value_no_signal(float(GameManager.target_score))
+
+	if _team_count_row != null:
+		for ch in _team_count_row.get_children():
+			ch.queue_free()
+		if GameManager.match_mode == GameManager.MatchMode.TDM:
+			var tlbl := Label.new()
+			tlbl.text = "Teams:"
+			tlbl.add_theme_font_size_override("font_size", 14)
+			tlbl.add_theme_color_override("font_color", Color("#cbd5e1"))
+			_team_count_row.add_child(tlbl)
+			for tc in [2, 3, 4]:
+				var tci: int = int(tc)
+				var tb := _make_pill(str(tci), GameManager.team_count == tci, Color("#a855f7"))
+				tb.custom_minimum_size = Vector2(44, 34)
+				tb.pressed.connect(func(): GameManager.set_team_count(tci))
+				_team_count_row.add_child(tb)
+
+	_refresh_team_roster_bar()
 
 	if GameManager.match_mode == GameManager.MatchMode.LAST_TANK_STANDING:
 		for pair in [["BO3", 2], ["BO5", 3]]:
@@ -443,6 +504,7 @@ func _refresh_players() -> void:
 				c.queue_free()
 			_slot_cache.erase(old_pid)
 
+	_refresh_team_roster_bar()
 	for pid in ids:
 		var s: Dictionary = GameManager.players[pid]
 		var info := GameManager.get_tank_info(str(s.tank))
@@ -466,11 +528,73 @@ func _refresh_players() -> void:
 		tank_lbl.text = "%s (%s · %d HP)" % [str(info.name), str(info.role), int(info.max_hp)]
 
 		var ability_lbl: Label = slot.ability_lbl
-		ability_lbl.text = "Super: %s  |  Ultra: %s" % [str(info.super_name), str(info.ultra_name)]
+		if GameManager.is_team_mode():
+			var tid: int = int(s.get("team_id", 0))
+			ability_lbl.text = "TEAM %s  ·  %s / %s" % [GameManager.get_team_name(tid), str(info.super_name), str(info.ultra_name)]
+		else:
+			ability_lbl.text = "Super: %s  |  Ultra: %s" % [str(info.super_name), str(info.ultra_name)]
 
 		if str(slot.tank_id) != str(info.id):
 			slot.tank_id = str(info.id)
 			_swap_turntable_tank(slot, str(info.glb))
+
+
+func _refresh_team_roster_bar() -> void:
+	if _team_roster_row == null:
+		return
+	for ch in _team_roster_row.get_children():
+		ch.queue_free()
+	if not GameManager.is_team_mode():
+		return
+	var host_pid := GameManager.get_host_player_id()
+	for tid in range(GameManager.active_team_count()):
+		var col := GameManager.get_team_color(tid)
+		var mems := GameManager.get_team_member_ids(tid)
+		var pc := PanelContainer.new()
+		var st := StyleBoxFlat.new()
+		st.bg_color = Color(0.10, 0.13, 0.19, 0.94)
+		st.border_color = col
+		st.set_border_width_all(2)
+		st.set_corner_radius_all(8)
+		st.content_margin_left = 8
+		st.content_margin_right = 8
+		st.content_margin_top = 4
+		st.content_margin_bottom = 4
+		pc.add_theme_stylebox_override("panel", st)
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 5)
+		pc.add_child(hb)
+
+		var t_id: int = tid
+		var join_b := Button.new()
+		var suffix := ""
+		if GameManager.match_mode == GameManager.MatchMode.CONQUEST:
+			suffix = " (ATK)" if tid == GameManager.conquest_attack_team else " (DEF)"
+		join_b.text = "%s%s: %d" % [GameManager.get_team_name(tid), suffix, mems.size()]
+		join_b.custom_minimum_size = Vector2(0, 28)
+		join_b.add_theme_font_size_override("font_size", 12)
+		join_b.add_theme_color_override("font_color", col)
+		join_b.pressed.connect(func():
+			if GameManager.players.has(host_pid):
+				GameManager.assign_player_team(host_pid, t_id)
+		)
+		hb.add_child(join_b)
+
+		var add_b := Button.new()
+		add_b.text = "+BOT"
+		add_b.custom_minimum_size = Vector2(46, 28)
+		add_b.add_theme_font_size_override("font_size", 11)
+		add_b.pressed.connect(func(): GameManager.add_bot_to_team(t_id))
+		hb.add_child(add_b)
+
+		var rem_b := Button.new()
+		rem_b.text = "-BOT"
+		rem_b.custom_minimum_size = Vector2(44, 28)
+		rem_b.add_theme_font_size_override("font_size", 11)
+		rem_b.pressed.connect(func(): GameManager.remove_bot_from_team(t_id))
+		hb.add_child(rem_b)
+
+		_team_roster_row.add_child(pc)
 
 
 func _create_turntable_card(pid: int, col: Color) -> Dictionary:

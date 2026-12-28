@@ -11,6 +11,9 @@ godot_project/assets/**/*.png.import
 godot_project/assets/**/*.glb.import
 # Keep our curated 85/15 photorealistic PBR & VFX textures!
 !godot_project/assets/textures/realism/*.png
+!godot_project/assets/textures/polyhaven/*.png
+!godot_project/assets/textures/polyhaven/*.jpg
+!godot_project/assets/textures/polyhaven/*.hdr
 
 # Local Blender source working directory & duplicate exports (~1 GB)
 /assets/

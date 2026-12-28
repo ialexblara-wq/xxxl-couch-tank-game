@@ -1,0 +1,480 @@
+{
+  "ready_glbs": [
+    {
+      "file": "tent_military.glb",
+      "blender_size_xyz": [
+        5.364,
+        5.062,
+        1.92
+      ],
+      "godot_size_xyz": [
+        5.364,
+        1.92,
+        5.062
+      ],
+      "tris_before": 38544,
+      "tris_after": 27998,
+      "mb": 4.27,
+      "meshes": 2,
+      "id": "tent_military",
+      "source": "tent_military.glb"
+    },
+    {
+      "file": "military_hq_building.glb",
+      "blender_size_xyz": [
+        4.518,
+        8.616,
+        3.351
+      ],
+      "godot_size_xyz": [
+        4.518,
+        3.351,
+        8.616
+      ],
+      "tris_before": 16864,
+      "tris_after": 16864,
+      "mb": 15.31,
+      "meshes": 30,
+      "id": "military_hq_building",
+      "source": "military_style_building_with_animations.glb"
+    },
+    {
+      "file": "army_base_outpost.glb",
+      "blender_size_xyz": [
+        4.866,
+        5.244,
+        3.21
+      ],
+      "godot_size_xyz": [
+        4.866,
+        3.21,
+        5.244
+      ],
+      "tris_before": 19810,
+      "tris_after": 19810,
+      "mb": 4.36,
+      "meshes": 1,
+      "id": "army_base_outpost",
+      "source": "army-base.glb"
+    },
+    {
+      "file": "crates_and_barrels.glb",
+      "blender_size_xyz": [
+        2.258,
+        4.498,
+        1.066
+      ],
+      "godot_size_xyz": [
+        2.258,
+        1.066,
+        4.498
+      ],
+      "tris_before": 7509,
+      "tris_after": 7509,
+      "mb": 14.12,
+      "meshes": 8,
+      "id": "crates_and_barrels",
+      "source": "crates_and_barrels.glb"
+    },
+    {
+      "file": "train_boxcar_mit.glb",
+      "blender_size_xyz": [
+        7.896,
+        1.531,
+        2.397
+      ],
+      "godot_size_xyz": [
+        7.896,
+        2.397,
+        1.531
+      ],
+      "tris_before": 57356,
+      "tris_after": 28000,
+      "mb": 4.55,
+      "meshes": 1,
+      "id": "train_boxcar_mit",
+      "source": "koryoin_deportation_train.glb"
+    },
+    {
+      "file": "train_tanker_wagon.glb",
+      "blender_size_xyz": [
+        7.315,
+        1.398,
+        1.854
+      ],
+      "godot_size_xyz": [
+        7.315,
+        1.854,
+        1.398
+      ],
+      "tris_before": 31999,
+      "tris_after": 31999,
+      "mb": 5.48,
+      "meshes": 4,
+      "id": "train_tanker_wagon",
+      "source": "train_liquid_tanker_wagon_queensland_railway_wse.glb"
+    }
+  ],
+  "polyhaven_props": [
+    {
+      "file": "ph_concrete_barrier_a.glb",
+      "blender_size_xyz": [
+        1.545,
+        0.64,
+        0.833
+      ],
+      "godot_size_xyz": [
+        1.545,
+        0.833,
+        0.64
+      ],
+      "tris_before": 80776,
+      "tris_after": 22612,
+      "mb": 4.07,
+      "meshes": 6,
+      "id": "ph_concrete_barrier_a",
+      "source": "concrete_road_barrier_4k.zip"
+    },
+    {
+      "file": "ph_concrete_barrier_b.glb",
+      "blender_size_xyz": [
+        1.566,
+        0.444,
+        1.114
+      ],
+      "godot_size_xyz": [
+        1.566,
+        1.114,
+        0.444
+      ],
+      "tris_before": 42578,
+      "tris_after": 17996,
+      "mb": 3.85,
+      "meshes": 5,
+      "id": "ph_concrete_barrier_b",
+      "source": "concrete_road_barrier_02_4k.zip"
+    },
+    {
+      "file": "ph_barrel_rust.glb",
+      "blender_size_xyz": [
+        0.634,
+        0.639,
+        0.93
+      ],
+      "godot_size_xyz": [
+        0.634,
+        0.93,
+        0.639
+      ],
+      "tris_before": 1473,
+      "tris_after": 1473,
+      "mb": 2.97,
+      "meshes": 1,
+      "id": "ph_barrel_rust",
+      "source": "barrel_03_4k.zip"
+    },
+    {
+      "file": "ph_barrel_stove.glb",
+      "blender_size_xyz": [
+        0.599,
+        0.598,
+        0.856
+      ],
+      "godot_size_xyz": [
+        0.599,
+        0.856,
+        0.598
+      ],
+      "tris_before": 11404,
+      "tris_after": 11404,
+      "mb": 4.59,
+      "meshes": 2,
+      "id": "ph_barrel_stove",
+      "source": "barrel_stove_4k.zip"
+    },
+    {
+      "file": "ph_military_crate.glb",
+      "blender_size_xyz": [
+        1.816,
+        0.979,
+        0.301
+      ],
+      "godot_size_xyz": [
+        1.816,
+        0.301,
+        0.979
+      ],
+      "tris_before": 20952,
+      "tris_after": 14988,
+      "mb": 3.69,
+      "meshes": 10,
+      "id": "ph_military_crate",
+      "source": "old_military_crate_4k.zip"
+    },
+    {
+      "file": "ph_ammo_box.glb",
+      "blender_size_xyz": [
+        0.156,
+        0.464,
+        0.287
+      ],
+      "godot_size_xyz": [
+        0.156,
+        0.287,
+        0.464
+      ],
+      "tris_before": 4382,
+      "tris_after": 4382,
+      "mb": 0.4,
+      "meshes": 5,
+      "id": "ph_ammo_box",
+      "source": "ammo_box_4k.zip"
+    },
+    {
+      "file": "ph_military_compressor.glb",
+      "blender_size_xyz": [
+        0.597,
+        1.675,
+        1.179
+      ],
+      "godot_size_xyz": [
+        0.597,
+        1.179,
+        1.675
+      ],
+      "tris_before": 79042,
+      "tris_after": 22131,
+      "mb": 5.36,
+      "meshes": 1,
+      "id": "ph_military_compressor",
+      "source": "old_military_compressor_4k.zip"
+    },
+    {
+      "file": "ph_medical_box.glb",
+      "blender_size_xyz": [
+        1.703,
+        1.125,
+        0.31
+      ],
+      "godot_size_xyz": [
+        1.703,
+        0.31,
+        1.125
+      ],
+      "tris_before": 3718,
+      "tris_after": 3718,
+      "mb": 0.8,
+      "meshes": 5,
+      "id": "ph_medical_box",
+      "source": "medical_box_4k.zip"
+    },
+    {
+      "file": "ph_utility_box.glb",
+      "blender_size_xyz": [
+        0.52,
+        0.432,
+        1.12
+      ],
+      "godot_size_xyz": [
+        0.52,
+        1.12,
+        0.432
+      ],
+      "tris_before": 4404,
+      "tris_after": 4404,
+      "mb": 3.05,
+      "meshes": 1,
+      "id": "ph_utility_box",
+      "source": "utility_box_01_4k.zip"
+    },
+    {
+      "file": "ph_flood_lights.glb",
+      "blender_size_xyz": [
+        4.58,
+        2.164,
+        1.831
+      ],
+      "godot_size_xyz": [
+        4.58,
+        1.831,
+        2.164
+      ],
+      "tris_before": 76868,
+      "tris_after": 21335,
+      "mb": 7.06,
+      "meshes": 60,
+      "id": "ph_flood_lights",
+      "source": "flood_lights_4k.zip"
+    },
+    {
+      "file": "ph_tree_stump.glb",
+      "blender_size_xyz": [
+        1.426,
+        1.59,
+        0.572
+      ],
+      "godot_size_xyz": [
+        1.426,
+        0.572,
+        1.59
+      ],
+      "tris_before": 41046,
+      "tris_after": 17999,
+      "mb": 4.39,
+      "meshes": 1,
+      "id": "ph_tree_stump",
+      "source": "tree_stump_01_4k.zip"
+    },
+    {
+      "file": "ph_dark_rock.glb",
+      "blender_size_xyz": [
+        2.001,
+        2.001,
+        2.001
+      ],
+      "godot_size_xyz": [
+        2.001,
+        2.001,
+        2.001
+      ],
+      "tris_before": 24320,
+      "tris_after": 19692,
+      "mb": 4.04,
+      "meshes": 2,
+      "id": "ph_dark_rock",
+      "source": "dark_rock_02_4k.zip"
+    },
+    {
+      "file": "ph_marble_rock.glb",
+      "blender_size_xyz": [
+        2.002,
+        2.002,
+        2.002
+      ],
+      "godot_size_xyz": [
+        2.002,
+        2.002,
+        2.002
+      ],
+      "tris_before": 24320,
+      "tris_after": 19680,
+      "mb": 3.43,
+      "meshes": 2,
+      "id": "ph_marble_rock",
+      "source": "marble_rock_02_4k.zip"
+    },
+    {
+      "file": "ph_shrub.glb",
+      "blender_size_xyz": [
+        2.59,
+        0.221,
+        0.396
+      ],
+      "godot_size_xyz": [
+        2.59,
+        0.396,
+        0.221
+      ],
+      "tris_before": 282224,
+      "tris_after": 78996,
+      "mb": 6.33,
+      "meshes": 36,
+      "id": "ph_shrub",
+      "source": "shrub_01_4k.zip"
+    },
+    {
+      "file": "ph_pine_sapling.glb",
+      "blender_size_xyz": [
+        2.643,
+        0.77,
+        1.299
+      ],
+      "godot_size_xyz": [
+        2.643,
+        1.299,
+        0.77
+      ],
+      "tris_before": 398144,
+      "tris_after": 111478,
+      "mb": 12.03,
+      "meshes": 3,
+      "id": "ph_pine_sapling",
+      "source": "pine_sapling_small_4k.zip"
+    }
+  ],
+  "polyhaven_ground": [
+    {
+      "id": "muddy_tracks",
+      "maps": {
+        "albedo": {
+          "file": "muddy_tracks_albedo.jpg",
+          "kb": 232.4
+        },
+        "normal": {
+          "file": "muddy_tracks_normal.png",
+          "kb": 2982.5
+        },
+        "roughness": {
+          "file": "muddy_tracks_roughness.png",
+          "kb": 1167.6
+        }
+      }
+    },
+    {
+      "id": "forest_ground_04",
+      "maps": {
+        "albedo": {
+          "file": "forest_ground_04_albedo.jpg",
+          "kb": 472.4
+        },
+        "normal": {
+          "file": "forest_ground_04_normal.png",
+          "kb": 3008.7
+        },
+        "roughness": {
+          "file": "forest_ground_04_roughness.png",
+          "kb": 1063.0
+        }
+      }
+    },
+    {
+      "id": "rocks_ground_02",
+      "maps": {
+        "albedo": {
+          "file": "rocks_ground_02_albedo.jpg",
+          "kb": 502.1
+        },
+        "normal": {
+          "file": "rocks_ground_02_normal.png",
+          "kb": 3019.0
+        },
+        "roughness": {
+          "file": "rocks_ground_02_roughness.png",
+          "kb": 1271.2
+        }
+      }
+    },
+    {
+      "id": "rusty_metal_grid",
+      "maps": {
+        "albedo": {
+          "file": "rusty_metal_grid_albedo.jpg",
+          "kb": 232.2
+        },
+        "normal": {
+          "file": "rusty_metal_grid_normal.png",
+          "kb": 1844.7
+        },
+        "roughness": {
+          "file": "rusty_metal_grid_roughness.png",
+          "kb": 874.7
+        }
+      }
+    }
+  ],
+  "hdri": {
+    "file": "meadow_2_2k.hdr",
+    "mb": 5.86,
+    "cached": true
+  }
+}

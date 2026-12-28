@@ -19,11 +19,48 @@ var _round_overlay: PanelContainer
 var _round_title: Label
 var _round_table: VBoxContainer
 
+class MinimapControl extends Control:
+	var arena_half := Vector2(40.0, 30.0)
+	func _draw() -> void:
+		var sz := size
+		draw_rect(Rect2(Vector2.ZERO, sz), Color(0.05, 0.08, 0.11, 0.78), true)
+		draw_rect(Rect2(Vector2.ZERO, sz), Color(1, 1, 1, 0.25), false, 2.0)
+		var pad := 10.0
+		var usable := sz - Vector2(pad * 2.0, pad * 2.0)
+		var to_map := func(wp: Vector3) -> Vector2:
+			var nx := clampf((wp.x + arena_half.x) / maxf(1.0, arena_half.x * 2.0), 0.0, 1.0)
+			var nz := clampf((wp.z + arena_half.y) / maxf(1.0, arena_half.y * 2.0), 0.0, 1.0)
+			return Vector2(pad + nx * usable.x, pad + nz * usable.y)
+		if GameManager.match_mode == GameManager.MatchMode.CONQUEST:
+			var rp: Vector2 = to_map.call(GameManager.conquest_ring_pos)
+			var rad := (GameManager.conquest_ring_radius / maxf(1.0, arena_half.x * 2.0)) * usable.x
+			var rc := Color("#facc15")
+			if GameManager.conquest_ring_status == "CAPTURING":
+				rc = GameManager.get_team_color(GameManager.conquest_attack_team)
+			elif GameManager.conquest_ring_status == "CONTESTED":
+				rc = Color("#ef4444")
+			draw_circle(rp, maxf(6.0, rad), Color(rc.r, rc.g, rc.b, 0.22))
+			draw_arc(rp, maxf(6.0, rad), 0.0, TAU, 28, rc, 2.2)
+			if GameManager.conquest_ring_progress > 0.5:
+				draw_arc(rp, maxf(8.5, rad + 2.5), -PI * 0.5, -PI * 0.5 + TAU * (GameManager.conquest_ring_progress / 100.0), 28, Color("#22c55e"), 2.5)
+		for node in get_tree().get_nodes_in_group("tanks"):
+			if not (node is TankController):
+				continue
+			var t := node as TankController
+			var mp: Vector2 = to_map.call(t.global_position)
+			var c := t.player_color
+			if t.is_alive():
+				draw_circle(mp, 4.5, c)
+				draw_arc(mp, 4.5, 0.0, TAU, 12, Color.BLACK, 1.2)
+			else:
+				draw_arc(mp, 3.0, 0.0, TAU, 10, Color(c.r, c.g, c.b, 0.4), 1.2)
+
 var _match_overlay: ColorRect
 var _match_title: Label
 var _match_sub: Label
 var _match_table: VBoxContainer
 var _mvp_panel: PanelContainer
+var _minimap: MinimapControl
 var _glow_t := 0.0
 
 var _prev_countdown_txt := ""
@@ -36,6 +73,18 @@ func _ready() -> void:
 	_build_countdown_banner()
 	_build_round_overlay()
 	_build_match_overlay()
+	_minimap = MinimapControl.new()
+	_minimap.anchor_left = 0.0
+	_minimap.anchor_right = 0.0
+	_minimap.anchor_top = 1.0
+	_minimap.anchor_bottom = 1.0
+	_minimap.offset_left = 20.0
+	_minimap.offset_right = 228.0
+	_minimap.offset_top = -176.0
+	_minimap.offset_bottom = -20.0
+	_minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_minimap.visible = false
+	add_child(_minimap)
 	GameManager.stats_updated.connect(_refresh_top_bar)
 	GameManager.kill_feed_event.connect(_push_kill_feed)
 	GameManager.match_phase_changed.connect(_on_phase_changed)
@@ -309,7 +358,19 @@ func update_countdown_visual(time_left: float) -> void:
 			AudioManager.play("countdown_tick", -1.0)
 
 
+func set_minimap_bounds(half_ext: Vector2) -> void:
+	if _minimap != null:
+		_minimap.arena_half = half_ext
+
+
 func _process(delta: float) -> void:
+	if _minimap != null:
+		var show_mm := (GameManager.phase == GameManager.Phase.PLAYING) and (
+			GameManager.is_team_mode() or GameManager.map_id != GameManager.MapId.INDUSTRIAL_YARD
+		)
+		_minimap.visible = show_mm
+		if show_mm:
+			_minimap.queue_redraw()
 	if _match_overlay.visible and _mvp_panel != null and is_instance_valid(_mvp_panel):
 		_glow_t += delta
 		var st := _mvp_panel.get_theme_stylebox("panel") as StyleBoxFlat
@@ -351,9 +412,50 @@ func _refresh_top_bar() -> void:
 			_mode_label.text = "KOTH · FIRST TO %d PTS" % GameManager.koth_target_score
 		GameManager.MatchMode.ZOMBIES:
 			_mode_label.text = "ZOMBIES · WAVE %d" % maxi(1, GameManager.zombie_wave)
+		GameManager.MatchMode.TDM:
+			_mode_label.text = "TDM · FIRST TO %d KOs" % GameManager.target_score
+		GameManager.MatchMode.CONQUEST:
+			_mode_label.text = "CONQUEST · DEFEND RING"
 
 	for ch in _pips_row.get_children():
 		ch.queue_free()
+	if GameManager.match_mode == GameManager.MatchMode.TDM:
+		for tid in range(GameManager.active_team_count()):
+			var col := GameManager.get_team_color(tid)
+			var pill := PanelContainer.new()
+			var pst := StyleBoxFlat.new()
+			pst.bg_color = Color(0.11, 0.14, 0.20, 0.92)
+			pst.border_color = col
+			pst.set_border_width_all(2)
+			pst.set_corner_radius_all(9)
+			pst.content_margin_left = 12
+			pst.content_margin_right = 12
+			pst.content_margin_top = 4
+			pst.content_margin_bottom = 4
+			pill.add_theme_stylebox_override("panel", pst)
+			var lbl := Label.new()
+			lbl.text = "%s %d" % [GameManager.get_team_name(tid), int(GameManager.team_scores[tid])]
+			lbl.add_theme_font_size_override("font_size", 20)
+			lbl.add_theme_color_override("font_color", col)
+			pill.add_child(lbl)
+			_pips_row.add_child(pill)
+		return
+	elif GameManager.match_mode == GameManager.MatchMode.CONQUEST:
+		var lbl := Label.new()
+		lbl.text = "TICKETS: %d   |   RING: %d%%   [%s]" % [
+			GameManager.conquest_tickets,
+			int(roundf(GameManager.conquest_ring_progress)),
+			GameManager.conquest_ring_status,
+		]
+		lbl.add_theme_font_size_override("font_size", 20)
+		var scol := Color("#facc15")
+		if GameManager.conquest_ring_status == "CAPTURING":
+			scol = Color("#22c55e")
+		elif GameManager.conquest_ring_status == "CONTESTED":
+			scol = Color("#ef4444")
+		lbl.add_theme_color_override("font_color", scol)
+		_pips_row.add_child(lbl)
+		return
 	var ids := GameManager.players.keys()
 	ids.sort()
 	for pid in ids:

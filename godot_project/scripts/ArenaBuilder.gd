@@ -11,8 +11,12 @@ const ARENA_D := 36.0
 const HALF_W := 24.0
 const HALF_D := 18.0
 const PROP_BASE := "res://assets/props/"
+const LM_BASE := "res://assets/xxxxl_landmarks/"
 
+var arena_half_w: float = 40.0
+var arena_half_d: float = 30.0
 var spawn_points: Array[Transform3D] = []
+var team_spawns: Dictionary = {}  # team_id (0..3) -> Array[Transform3D]
 var supply_pad_positions: Array[Vector3] = []
 var repair_pad_positions: Array[Vector3] = []
 var current_map_id: int = -1
@@ -20,6 +24,9 @@ var current_map_id: int = -1
 var _floor_root: Node3D
 var _props_root: Node3D
 var _decor_root: Node3D
+var _world_env: WorldEnvironment
+var _procedural_sky: Sky
+var _outpost_hdri_sky: Sky
 
 
 func _ready() -> void:
@@ -52,17 +59,41 @@ func rebuild_map(map_id: int) -> void:
 	supply_pad_positions.clear()
 	repair_pad_positions.clear()
 
-	if map_id == GameManager.MapId.SCORCHED_BATTLEFIELD:
-		_build_floor_dirt()
-		_build_perimeter()
-		_build_scorched_battlefield()
+	if map_id == GameManager.MapId.FOREST_SAWMILL:
+		arena_half_w = 40.0
+		arena_half_d = 30.0
+		_apply_map_sky(true, "meadow_2_2k.hdr")
+		_build_floor_forest_xxxxl()
+		_build_forest_sawmill_xxxxl()
+	elif map_id == GameManager.MapId.OUTPOST_BASTION:
+		arena_half_w = 42.0
+		arena_half_d = 32.0
+		_apply_map_sky(true, "meadow_2_2k.hdr")
+		_build_floor_outpost_xxxxl()
+		_build_outpost_bastion_xxxxl()
+	elif map_id == GameManager.MapId.RAIL_YARD:
+		arena_half_w = 42.0
+		arena_half_d = 32.0
+		_apply_map_sky(true, "abandoned_hopper_2k.hdr")
+		_build_floor_railyard_xxxxl()
+		_build_rail_yard_xxxxl()
 	else:
+		arena_half_w = 24.0
+		arena_half_d = 18.0
+		_apply_map_sky(false)
 		_build_floor_industrial()
 		_build_perimeter()
 		_build_industrial_yard_asymmetric()
 
+	_build_ground_clutter(map_id)
 	_define_spawn_points()
 	GraphicsSettings.apply_current_settings()
+
+
+func get_team_spawn_points(team_id: int) -> Array[Transform3D]:
+	if team_spawns.has(team_id):
+		return team_spawns[team_id]
+	return spawn_points
 
 
 func reset_destructibles() -> int:
@@ -108,6 +139,8 @@ func _build_environment_and_lights() -> void:
 	env.glow_bloom = 0.06
 	we.environment = env
 	we.add_to_group("graphics_env")
+	_world_env = we
+	_procedural_sky = sky
 	add_child(we)
 
 	var sun := DirectionalLight3D.new()
@@ -117,8 +150,9 @@ func _build_environment_and_lights() -> void:
 	sun.light_energy = 2.25
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.directional_shadow_max_distance = 82.0
-	sun.shadow_blur = 0.95
+	sun.directional_shadow_max_distance = 58.0
+	sun.directional_shadow_fade_start = 0.88
+	sun.shadow_blur = 0.85
 	sun.add_to_group("graphics_sun")
 	add_child(sun)
 
@@ -178,7 +212,151 @@ func _build_floor_base(img: Image, roughness: float, metallic: float) -> void:
 	floor_body.add_child(mi)
 
 
-func _build_floor_pbr(alb_path: String, nrm_path: String, rg_path: String, nrm_scale: float, uv_tile: float, displace_terrain: bool = false) -> void:
+static var _macro_ground_shader: Shader
+static var _puddle_shader: Shader
+
+
+static func _get_macro_ground_shader() -> Shader:
+	if _macro_ground_shader != null:
+		return _macro_ground_shader
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode cull_back;
+
+uniform sampler2D tex_albedo_a : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_normal_a : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_rough_a  : hint_roughness_r, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_albedo_b : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_normal_b : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_rough_b  : hint_roughness_r, filter_linear_mipmap_anisotropic, repeat_enable;
+
+uniform float tile_scale = 0.12;
+uniform float macro_scale = 0.032;
+uniform float normal_depth = 1.45;
+uniform float blend_strength = 0.42;
+
+varying vec3 v_world_pos;
+
+float hash21(vec2 p) {
+	p = fract(p * vec2(127.1, 311.7));
+	p += dot(p, p + 34.23);
+	return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	float a = hash21(i);
+	float b = hash21(i + vec2(1.0, 0.0));
+	float c = hash21(i + vec2(0.0, 1.0));
+	float d = hash21(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float fbm(vec2 p) {
+	float v = 0.0;
+	float a = 0.5;
+	mat2 rot = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80));
+	for (int i = 0; i < 4; i++) {
+		v += a * vnoise(p);
+		p = rot * p * 2.03;
+		a *= 0.5;
+	}
+	return v;
+}
+
+void vertex() {
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+void fragment() {
+	vec2 wp = v_world_pos.xz;
+	vec2 uv_fine = wp * tile_scale;
+	// 37-degree rotated macro UV layer kills repeating tile seams completely!
+	mat2 r37 = mat2(vec2(0.7986, -0.6018), vec2(0.6018, 0.7986));
+	vec2 uv_macro = (r37 * wp) * macro_scale;
+
+	float macro_n = fbm(wp * 0.075);
+	float damp_n = smoothstep(0.56, 0.80, fbm(wp * 0.14 + vec2(11.3, -7.1)));
+	float mix_b = smoothstep(0.32, 0.74, macro_n) * blend_strength;
+
+	vec3 alb_a = mix(texture(tex_albedo_a, uv_fine).rgb, texture(tex_albedo_a, uv_macro * 1.9).rgb, 0.34);
+	vec3 alb_b = texture(tex_albedo_b, uv_macro * 2.6 + vec2(0.17, 0.43)).rgb;
+	vec3 alb = mix(alb_a, alb_b, mix_b);
+	// Macro tonal breakup + subtle darkening in damp depressions
+	alb *= mix(0.84, 1.10, macro_n);
+	alb *= mix(1.0, 0.72, damp_n * 0.65);
+
+	vec3 n_a = mix(texture(tex_normal_a, uv_fine).rgb, texture(tex_normal_a, uv_macro * 1.9).rgb, 0.30);
+	vec3 n_b = texture(tex_normal_b, uv_macro * 2.6 + vec2(0.17, 0.43)).rgb;
+	vec3 n_blended = mix(n_a, n_b, mix_b * 0.75);
+
+	float r_a = mix(texture(tex_rough_a, uv_fine).r, texture(tex_rough_a, uv_macro * 1.9).r, 0.30);
+	float r_b = texture(tex_rough_b, uv_macro * 2.6 + vec2(0.17, 0.43)).r;
+	float rgh = mix(r_a, r_b, mix_b);
+	rgh = clamp(mix(rgh, 0.48, damp_n * 0.55), 0.38, 0.96);
+
+	ALBEDO = alb;
+	NORMAL_MAP = n_blended;
+	NORMAL_MAP_DEPTH = normal_depth;
+	ROUGHNESS = rgh;
+	METALLIC = 0.03;
+	SPECULAR = mix(0.24, 0.48, damp_n);
+}
+"""
+	_macro_ground_shader = sh
+	return _macro_ground_shader
+
+
+static func _get_puddle_shader() -> Shader:
+	if _puddle_shader != null:
+		return _puddle_shader
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode blend_mix, cull_back;
+
+uniform vec4 water_tint : source_color = vec4(0.14, 0.16, 0.17, 1.0);
+uniform float seed_offset = 0.0;
+
+float hash21(vec2 p) {
+	p = fract(p * vec2(127.1, 311.7));
+	p += dot(p, p + 34.23);
+	return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+	           mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+
+void fragment() {
+	vec2 c = (UV - 0.5) * 2.0;
+	float ang = atan(c.y, c.x);
+	float n = vnoise(vec2(cos(ang) * 2.2 + seed_offset, sin(ang) * 2.2 - seed_offset));
+	float n2 = vnoise(UV * 6.5 + vec2(seed_offset, -seed_offset));
+	float warp_r = length(c) + (n - 0.5) * 0.48 + (n2 - 0.5) * 0.20;
+	// Soft feathered irregular shoreline — zero hard dark oval edges!
+	float alpha_mask = 1.0 - smoothstep(0.42, 0.90, warp_r);
+	float core_mask = 1.0 - smoothstep(0.20, 0.62, warp_r);
+	vec3 col = mix(water_tint.rgb * 0.72, water_tint.rgb * 1.12, core_mask);
+	ALBEDO = col;
+	ROUGHNESS = mix(0.42, 0.035, core_mask);
+	METALLIC = mix(0.04, 0.22, core_mask);
+	SPECULAR = mix(0.40, 0.98, core_mask);
+	ALPHA = alpha_mask * 0.66;
+}
+"""
+	_puddle_shader = sh
+	return _puddle_shader
+
+
+func _build_floor_pbr(alb_path: String, nrm_path: String, rg_path: String, nrm_scale: float, uv_tile: float, displace_terrain: bool = false, sec_prefix: String = "asphalt") -> void:
 	var floor_body := StaticBody3D.new()
 	floor_body.name = "Floor"
 	floor_body.collision_layer = 1
@@ -219,20 +397,30 @@ func _build_floor_pbr(alb_path: String, nrm_path: String, rg_path: String, nrm_s
 	else:
 		mi.mesh = pm
 
-	var fmat := StandardMaterial3D.new()
-	if ResourceLoader.exists(alb_path):
-		fmat.albedo_texture = load(alb_path) as Texture2D
-	if ResourceLoader.exists(nrm_path):
-		fmat.normal_enabled = true
-		fmat.normal_texture = load(nrm_path) as Texture2D
-		fmat.normal_scale = nrm_scale
-	if ResourceLoader.exists(rg_path):
-		fmat.roughness_texture = load(rg_path) as Texture2D
-	fmat.roughness = 1.0
-	fmat.metallic = 0.04
-	fmat.metallic_specular = 0.26
-	fmat.uv1_scale = Vector3(ARENA_W / uv_tile, ARENA_D / uv_tile, 1.0)
-	mi.material_override = fmat
+	var sec_alb := "res://assets/textures/realism/" + sec_prefix + "_albedo.png"
+	var sec_nrm := "res://assets/textures/realism/" + sec_prefix + "_normal.png"
+	var sec_rg := "res://assets/textures/realism/" + sec_prefix + "_roughness.png"
+	if ResourceLoader.exists(alb_path) and ResourceLoader.exists(sec_alb):
+		var sm := ShaderMaterial.new()
+		sm.shader = _get_macro_ground_shader()
+		sm.set_shader_parameter("tex_albedo_a", load(alb_path) as Texture2D)
+		sm.set_shader_parameter("tex_normal_a", load(nrm_path) as Texture2D)
+		sm.set_shader_parameter("tex_rough_a", load(rg_path) as Texture2D)
+		sm.set_shader_parameter("tex_albedo_b", load(sec_alb) as Texture2D)
+		sm.set_shader_parameter("tex_normal_b", load(sec_nrm) as Texture2D)
+		sm.set_shader_parameter("tex_rough_b", load(sec_rg) as Texture2D)
+		sm.set_shader_parameter("tile_scale", 1.0 / maxf(2.0, uv_tile))
+		sm.set_shader_parameter("macro_scale", 1.0 / maxf(8.0, uv_tile * 3.7))
+		sm.set_shader_parameter("normal_depth", nrm_scale)
+		sm.set_shader_parameter("blend_strength", 0.42 if sec_prefix == "dirt" else 0.34)
+		mi.material_override = sm
+	else:
+		var fmat := StandardMaterial3D.new()
+		if ResourceLoader.exists(alb_path):
+			fmat.albedo_texture = load(alb_path) as Texture2D
+		fmat.roughness = 0.92
+		fmat.uv1_scale = Vector3(ARENA_W / uv_tile, ARENA_D / uv_tile, 1.0)
+		mi.material_override = fmat
 	floor_body.add_child(mi)
 
 
@@ -241,18 +429,18 @@ func _build_floor_industrial() -> void:
 		"res://assets/textures/realism/asphalt_albedo.png",
 		"res://assets/textures/realism/asphalt_normal.png",
 		"res://assets/textures/realism/asphalt_roughness.png",
-		1.45, 7.5, false
+		1.45, 7.5, false, "dirt"
 	)
-	# Weathered painted lane markings & real feathered blast scorch marks
+	# Weathered painted lane markings & subtle feathered soot marks
 	var line_mat := StandardMaterial3D.new()
-	line_mat.albedo_color = Color(0.76, 0.62, 0.24, 0.58)
+	line_mat.albedo_color = Color(0.76, 0.62, 0.24, 0.54)
 	line_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	line_mat.roughness = 0.90
 	_add_floor_strip(Vector3(-8.5, 0.015, -1.5), Vector2(18.0, 0.16), line_mat, 8.0)
 	_add_floor_strip(Vector3(7.5, 0.015, 2.8), Vector2(15.0, 0.16), line_mat, -11.0)
-	_add_crater_stain(Vector3(-3.2, 0.018, 4.4), 3.4, Color(0.14, 0.12, 0.11, 0.85))
-	_add_crater_stain(Vector3(9.4, 0.018, -6.2), 3.0, Color(0.14, 0.12, 0.11, 0.80))
-	_add_crater_stain(Vector3(-12.5, 0.018, 8.1), 2.5, Color(0.14, 0.12, 0.11, 0.78))
+	_add_crater_stain(Vector3(-3.2, 0.018, 4.4), 2.5, Color(0.14, 0.12, 0.11, 0.56))
+	_add_crater_stain(Vector3(9.4, 0.018, -6.2), 2.3, Color(0.14, 0.12, 0.11, 0.52))
+	_add_crater_stain(Vector3(-12.5, 0.018, 8.1), 1.9, Color(0.14, 0.12, 0.11, 0.50))
 
 
 func _build_floor_dirt() -> void:
@@ -260,17 +448,17 @@ func _build_floor_dirt() -> void:
 		"res://assets/textures/realism/dirt_albedo.png",
 		"res://assets/textures/realism/dirt_normal.png",
 		"res://assets/textures/realism/dirt_roughness.png",
-		1.95, 8.0, true
+		1.95, 8.0, true, "asphalt"
 	)
-	# Organic feathered blast craters across no-man's-land
+	# Softer, smaller organic blast soot marks across no-man's-land (no oversized dark ovals!)
 	for c in [
-		[Vector3(0.4, 0.02, -0.5), 6.2, Color(0.18, 0.14, 0.10, 0.82)],
-		[Vector3(-8.2, 0.02, -3.5), 3.6, Color(0.20, 0.15, 0.10, 0.76)],
-		[Vector3(6.8, 0.02, 5.1), 4.0, Color(0.19, 0.14, 0.10, 0.78)],
-		[Vector3(-13.4, 0.02, 6.4), 3.1, Color(0.21, 0.16, 0.11, 0.74)],
-		[Vector3(12.2, 0.02, -8.3), 3.3, Color(0.20, 0.15, 0.10, 0.75)],
-		[Vector3(1.8, 0.02, 10.6), 2.8, Color(0.21, 0.16, 0.11, 0.72)],
-		[Vector3(-4.5, 0.02, -11.4), 3.0, Color(0.19, 0.14, 0.10, 0.74)],
+		[Vector3(0.4, 0.02, -0.5), 4.2, Color(0.18, 0.14, 0.10, 0.56)],
+		[Vector3(-8.2, 0.02, -3.5), 2.6, Color(0.20, 0.15, 0.10, 0.50)],
+		[Vector3(6.8, 0.02, 5.1), 2.9, Color(0.19, 0.14, 0.10, 0.52)],
+		[Vector3(-13.4, 0.02, 6.4), 2.2, Color(0.21, 0.16, 0.11, 0.48)],
+		[Vector3(12.2, 0.02, -8.3), 2.4, Color(0.20, 0.15, 0.10, 0.50)],
+		[Vector3(1.8, 0.02, 10.6), 2.0, Color(0.21, 0.16, 0.11, 0.46)],
+		[Vector3(-4.5, 0.02, -11.4), 2.1, Color(0.19, 0.14, 0.10, 0.48)],
 	]:
 		_add_crater_stain(c[0], float(c[1]), c[2])
 
@@ -685,18 +873,1624 @@ func _add_warm_lamp_pool(pos: Vector3, col: Color, energy: float, rng: float, is
 	_decor_root.add_child(l)
 
 
+# ---------------------------------------------------------------------------
+# MAP 2: RAIL YARD (Diagonal Tracks, Boxcars, Rain Puddles, Blue vs Red Bases)
+# ---------------------------------------------------------------------------
+
+const RY_BASE := "res://assets/props/railyard/"
+
+
+func _place_ry(
+	ry_id: String,
+	pos: Vector3,
+	yaw_deg: float = 0.0,
+	size: Vector3 = Vector3(1.0, 1.0, 1.0),
+	floor_pad: bool = false
+) -> DestructibleProp:
+	var p := DestructibleProp.new()
+	p.prop_id = ry_id
+	p.intact_glb = RY_BASE + ry_id + ".glb"
+	p.is_destructible = false
+	p.is_floor_pad = floor_pad
+	p.collider_size = size
+	p.collider_offset = Vector3(0.0, size.y * 0.5, 0.0)
+	p.position = pos
+	p.rotation_degrees = Vector3(0.0, yaw_deg, 0.0)
+	_props_root.add_child(p)
+	_apply_bridge_and_rail_pbr(p, ry_id)
+	return p
+
+
+func _apply_bridge_and_rail_pbr(root: Node, ry_id: String) -> void:
+	# Gives concrete_bridge_span real weathered concrete/asphalt PBR maps + sharp metal glints on rails & train frames
+	var asp_alb: Texture2D = load("res://assets/textures/realism/asphalt_albedo.png") as Texture2D if ResourceLoader.exists("res://assets/textures/realism/asphalt_albedo.png") else null
+	var asp_nrm: Texture2D = load("res://assets/textures/realism/asphalt_normal.png") as Texture2D if ResourceLoader.exists("res://assets/textures/realism/asphalt_normal.png") else null
+	var asp_rg: Texture2D = load("res://assets/textures/realism/asphalt_roughness.png") as Texture2D if ResourceLoader.exists("res://assets/textures/realism/asphalt_roughness.png") else null
+	var stk: Array[Node] = [root]
+	while stk.size() > 0:
+		var cur: Node = stk.pop_back()
+		if cur is MeshInstance3D:
+			var mi: MeshInstance3D = cur as MeshInstance3D
+			if mi.mesh != null:
+				for s_idx in range(mi.mesh.get_surface_count()):
+					var mat := mi.get_active_material(s_idx)
+					if not (mat is StandardMaterial3D):
+						continue
+					var sm := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+					var mlow := sm.resource_name.to_lower()
+					if ry_id == "concrete_bridge_span" and ("concrete" in mlow) and asp_alb != null:
+						sm.albedo_texture = asp_alb
+						sm.normal_enabled = (asp_nrm != null)
+						sm.normal_texture = asp_nrm
+						sm.normal_scale = 1.45
+						sm.roughness_texture = asp_rg
+						sm.roughness = 0.96
+						sm.uv1_scale = Vector3(1.8, 1.8, 1.0)
+						sm.albedo_color = Color(0.86, 0.84, 0.80) if ("dk" not in mlow) else Color(0.56, 0.54, 0.51)
+						mi.set_surface_override_material(s_idx, sm)
+					elif ("steelrail" in mlow) or ("iron" in mlow) or ("steel" in mlow):
+						sm.metallic = maxf(sm.metallic, 0.82)
+						sm.roughness = clampf(sm.roughness, 0.35, 0.46)
+						sm.metallic_specular = 0.86
+						mi.set_surface_override_material(s_idx, sm)
+					elif ("rustdark" in mlow) and ("boxcar" in ry_id or "gondola" in ry_id):
+						sm.roughness = clampf(sm.roughness, 0.46, 0.62)
+						sm.metallic = maxf(sm.metallic, 0.42)
+						mi.set_surface_override_material(s_idx, sm)
+		for ch in cur.get_children():
+			stk.append(ch)
+
+
+func _build_floor_railyard() -> void:
+	_build_floor_pbr(
+		"res://assets/textures/realism/railyard_albedo.png",
+		"res://assets/textures/realism/railyard_normal.png",
+		"res://assets/textures/realism/railyard_roughness.png",
+		1.75, 9.0, false, "asphalt"
+	)
+	# Sweeping mud tank-track drift ring & cross-lane ruts matching concept art
+	var mud_mat := StandardMaterial3D.new()
+	mud_mat.albedo_color = Color(0.22, 0.17, 0.12, 0.34)
+	mud_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mud_mat.roughness = 0.66
+	for i in range(16):
+		var a: float = float(i) * (TAU / 16.0)
+		var px: float = cos(a) * 14.5
+		var pz: float = sin(a) * 11.2
+		_add_floor_strip(Vector3(px, 0.013, pz), Vector2(6.4, 1.15), mud_mat, rad_to_deg(-a) + 90.0)
+
+	# Feathered organic rainwater puddles (replaces hard-edged dark oval CylinderMeshes!)
+	var psh := _get_puddle_shader()
+	var idx := 0
+	for pd in [
+		[Vector3(-1.4, 0.015, 1.2), Vector2(2.6, 1.7), 18.0],
+		[Vector3(3.2, 0.015, -2.8), Vector2(2.3, 1.5), -24.0],
+		[Vector3(-8.2, 0.015, -4.6), Vector2(2.2, 1.4), 42.0],
+		[Vector3(7.6, 0.015, 4.8), Vector2(2.2, 1.4), -32.0],
+		[Vector3(-2.4, 0.015, -10.8), Vector2(2.0, 1.3), 8.0],
+		[Vector3(2.6, 0.015, 10.6), Vector2(2.0, 1.3), -14.0],
+	]:
+		var pm := MeshInstance3D.new()
+		var plane := PlaneMesh.new()
+		plane.size = pd[1]
+		pm.mesh = plane
+		pm.position = pd[0]
+		pm.rotation_degrees = Vector3(0.0, float(pd[2]), 0.0)
+		var pmat := ShaderMaterial.new()
+		pmat.shader = psh
+		pmat.set_shader_parameter("seed_offset", float(idx) * 3.7 + 1.1)
+		pm.material_override = pmat
+		pm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_floor_root.add_child(pm)
+		idx += 1
+
+
+func _build_perimeter_railyard() -> void:
+	# Outer circular/octagonal blast-wall + dragon's teeth + Czech hedgehog defense ring!
+	for x in [-10.0, -5.0, 0.0, 5.0, 10.0]:
+		_place_ry("dragons_teeth_row", Vector3(x, 0.0, -16.8), 0.0, Vector3(4.2, 0.9, 0.95))
+		_place_ry("dragons_teeth_row", Vector3(x, 0.0, 16.8), 180.0, Vector3(4.2, 0.9, 0.95))
+	for x in [-14.0, -2.5, 7.5, 14.0]:
+		_place("czech_hedgehog", Vector3(x, 0.0, -15.4), 18.0, Vector3(1.1, 1.0, 1.1), true, 20.0, false, true, true)
+		_place("czech_hedgehog", Vector3(-x, 0.0, 15.4), -24.0, Vector3(1.1, 1.0, 1.1), true, 20.0, false, true, true)
+
+	# Curved/angled outer blast walls framing the arena octagon
+	for item in [
+		[Vector3(-19.5, 0.0, -14.2), -36.0],
+		[Vector3(-15.5, 0.0, -16.6), -14.0],
+		[Vector3(15.5, 0.0, -16.6), 14.0],
+		[Vector3(19.5, 0.0, -14.2), 36.0],
+		[Vector3(-19.5, 0.0, 14.2), 36.0],
+		[Vector3(-15.5, 0.0, 16.6), 14.0],
+		[Vector3(15.5, 0.0, 16.6), -14.0],
+		[Vector3(19.5, 0.0, 14.2), -36.0],
+		[Vector3(-23.2, 0.0, -9.2), 82.0],
+		[Vector3(-23.2, 0.0, 9.2), -82.0],
+		[Vector3(23.2, 0.0, -9.2), -82.0],
+		[Vector3(23.2, 0.0, 9.2), 82.0],
+	]:
+		_place("perimeter_blast_wall", item[0], float(item[1]), Vector3(3.0, 2.0, 0.9))
+
+	# Outer battleground rim scrub tufts & hard safety perimeter blockers (invisible rails)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4401
+	for i in range(18):
+		var a: float = float(i) * (TAU / 18.0) + rng.randf_range(-0.1, 0.1)
+		var sx: float = clampf(cos(a) * 21.8, -22.2, 22.2)
+		var sz: float = clampf(sin(a) * 16.4, -16.6, 16.6)
+		_place_ry("scrub_bush_cluster", Vector3(sx, 0.0, sz), rng.randf_range(0.0, 360.0), Vector3.ONE, true)
+
+	# Solid outer arena boundary wall colliders so tanks stay inside the 48x36 bowl
+	var bbody := StaticBody3D.new()
+	bbody.name = "RailYardBounds"
+	bbody.collision_layer = 1
+	bbody.collision_mask = 0
+	_floor_root.add_child(bbody)
+	for bdef in [
+		[Vector3(0.0, 1.5, -HALF_D - 0.5), Vector3(ARENA_W + 4.0, 3.0, 1.0)],
+		[Vector3(0.0, 1.5, HALF_D + 0.5), Vector3(ARENA_W + 4.0, 3.0, 1.0)],
+		[Vector3(-HALF_W - 0.5, 1.5, 0.0), Vector3(1.0, 3.0, ARENA_D + 4.0)],
+		[Vector3(HALF_W + 0.5, 1.5, 0.0), Vector3(1.0, 3.0, ARENA_D + 4.0)],
+	]:
+		var cs := CollisionShape3D.new()
+		var bx := BoxShape3D.new()
+		bx.size = bdef[1]
+		cs.shape = bx
+		cs.position = bdef[0]
+		bbody.add_child(cs)
+
+
+func _build_team_base(center: Vector3, team_color: Color, facing_x: float) -> void:
+	# Concrete compound floor slab
+	var pad := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(7.6, 8.8)
+	pad.mesh = pm
+	pad.position = Vector3(center.x, 0.017, center.z)
+	pad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var pmat := StandardMaterial3D.new()
+	pmat.albedo_color = Color("#6f6c66")
+	pmat.roughness = 0.90
+	pad.material_override = pmat
+	_floor_root.add_child(pad)
+
+	# Glowing emissive capture/spawn outline square (bounces real color in SDFGI!)
+	var gmat := StandardMaterial3D.new()
+	gmat.albedo_color = team_color
+	gmat.emission_enabled = true
+	gmat.emission = team_color
+	gmat.emission_energy_multiplier = 3.2
+	for strip in [
+		[Vector3(center.x, 0.025, center.z - 1.5), Vector2(3.1, 0.16)],
+		[Vector3(center.x, 0.025, center.z + 1.5), Vector2(3.1, 0.16)],
+		[Vector3(center.x - 1.5, 0.025, center.z), Vector2(0.16, 3.1)],
+		[Vector3(center.x + 1.5, 0.025, center.z), Vector2(0.16, 3.1)],
+	]:
+		_add_floor_strip(strip[0], strip[1], gmat, 0.0)
+
+	# Two glowing corner beacons on the open front gateway
+	var front_x := center.x + facing_x * 3.6
+	for sz in [-3.4, 3.4]:
+		var post := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.16
+		cm.bottom_radius = 0.22
+		cm.height = 1.15
+		post.mesh = cm
+		post.position = Vector3(front_x, 0.575, center.z + sz)
+		post.material_override = gmat
+		_decor_root.add_child(post)
+	_add_warm_lamp_pool(Vector3(front_x - facing_x * 0.8, 2.2, center.z), team_color, 3.2, 12.0, true)
+
+	# Fortified concrete side walls leaving wide open front gateway
+	_place("perimeter_blast_wall", Vector3(center.x, 0.0, center.z - 4.4), 0.0, Vector3(3.0, 2.0, 0.9))
+	_place("perimeter_blast_wall", Vector3(center.x, 0.0, center.z + 4.4), 180.0, Vector3(3.0, 2.0, 0.9))
+	_place("wall_concrete_straight", Vector3(front_x, 0.0, center.z - 3.9), 90.0, Vector3(2.0, 1.0, 0.55), true, 20.0, false, true, true)
+	_place("wall_concrete_straight", Vector3(front_x, 0.0, center.z + 3.9), 90.0, Vector3(2.0, 1.0, 0.55), true, 20.0, false, true, true)
+	_place("sandbag_barricade", Vector3(front_x + facing_x * 0.9, 0.0, center.z - 4.9), -24.0 * facing_x, Vector3(2.0, 0.72, 0.65), true, 20.0, false, true, true)
+	_place("sandbag_barricade", Vector3(front_x + facing_x * 0.9, 0.0, center.z + 4.9), 24.0 * facing_x, Vector3(2.0, 0.72, 0.65), true, 20.0, false, true, true)
+
+	# Back container & base tactical supplies
+	var back_x := center.x - facing_x * 2.9
+	if facing_x > 0.0:
+		_place("shipping_container", Vector3(back_x, 0.0, center.z), 90.0, Vector3(1.5, 1.5, 3.0))
+	else:
+		_place("shipping_container_open", Vector3(back_x, 0.0, center.z), 90.0, Vector3(1.5, 1.5, 3.0))
+	_place("supply_drop_pad", Vector3(center.x + facing_x * 0.6, 0.0, center.z), 0.0, Vector3.ONE, false, 1.0, true)
+	supply_pad_positions.append(Vector3(center.x + facing_x * 0.6, 0.0, center.z))
+	_place("crate_wood_supply", Vector3(center.x + facing_x * 1.4, 0.0, center.z - 3.2), 14.0, Vector3(1.0, 0.92, 1.0), true, 20.0, false, true, true, [], true)
+	_place("barrel_fuel_red", Vector3(center.x + facing_x * 2.1, 0.0, center.z + 3.0), 0.0, Vector3(0.75, 1.0, 0.75), true, 20.0, false, true, true, [], true)
+
+
+func _build_rail_yard() -> void:
+	# Central contested repair courtyard
+	_place("repair_bay_pad", Vector3(0.0, 0.0, 0.0), 14.0, Vector3.ONE, false, 1.0, true)
+	repair_pad_positions = [Vector3(0.0, 0.0, 0.0)]
+
+	# --- WEST BLUE BASE & EAST RED BASE ---
+	_build_team_base(Vector3(-19.2, 0.0, 0.0), Color("#38bdf8"), 1.0)
+	_build_team_base(Vector3(19.2, 0.0, 0.0), Color("#ef4444"), -1.0)
+
+	# --- TWO DIAGONAL RAILWAY LINES (drive-over tracks + rusted boxcar & gondola wrecks!) ---
+	# SW line (-11.6, 2.2) -> (-0.8, 11.4), angle ~ -40 deg
+	for i in range(4):
+		var t: float = float(i) * 3.95
+		var ang := deg_to_rad(39.0)
+		var pos := Vector3(-11.8 + cos(ang) * t, 0.0, 2.6 + sin(ang) * t)
+		_place_ry("rail_track_segment", pos, -39.0, Vector3.ONE, true)
+	_place_ry("rail_boxcar_wreck", Vector3(-9.6, 0.0, 4.4), -39.0, Vector3(5.0, 2.15, 1.95))
+	_place_ry("rail_gondola_open", Vector3(-3.6, 0.0, 9.2), -39.0, Vector3(4.6, 1.50, 1.90))
+
+	# NE line (0.8, -11.4) -> (11.8, -2.6), angle ~ -39 deg
+	for i in range(4):
+		var t: float = float(i) * 3.95
+		var ang := deg_to_rad(39.0)
+		var pos := Vector3(1.2 + cos(ang) * t, 0.0, -10.8 + sin(ang) * t)
+		_place_ry("rail_track_segment", pos, -39.0, Vector3.ONE, true)
+	_place_ry("rail_boxcar_wreck", Vector3(3.4, 0.0, -9.0), -39.0, Vector3(5.0, 2.15, 1.95))
+	_place_ry("rail_gondola_open", Vector3(9.4, 0.0, -4.2), -39.0, Vector3(4.6, 1.50, 1.90))
+
+	# --- TWO CONCRETE TRENCH OVERPASS BRIDGES (drive-over!) ---
+	_place_ry("concrete_bridge_span", Vector3(-7.4, 0.0, -7.8), 34.0, Vector3.ONE, true)
+	_place_ry("concrete_bridge_span", Vector3(7.4, 0.0, 7.8), 34.0, Vector3.ONE, true)
+
+	# --- CENTRAL RUINED PILLBOX COMPLEX (figure-S blast walls + tall pillars!) ---
+	_place("bunker_small", Vector3(-2.6, 0.0, -2.6), 36.0, Vector3(3.0, 1.9, 3.0))
+	_place("bunker_small", Vector3(2.6, 0.0, 2.6), -144.0, Vector3(3.0, 1.9, 3.0))
+	_place("pillar_structural", Vector3(-0.6, 0.0, 4.4), 0.0, Vector3(1.0, 2.4, 1.0))
+	_place("pillar_structural", Vector3(0.6, 0.0, -4.4), 0.0, Vector3(1.0, 2.4, 1.0))
+	_place("fortress_bunker_wall", Vector3(-3.8, 0.0, 0.6), 112.0, Vector3(2.4, 1.55, 0.9), true, 20.0, false, true, true, [], true)
+	_place("fortress_bunker_wall", Vector3(3.8, 0.0, -0.6), -68.0, Vector3(2.4, 1.55, 0.9), true, 20.0, false, true, true, [], true)
+	_place("sandbag_barricade", Vector3(-5.8, 0.0, -3.2), 48.0, Vector3(2.0, 0.72, 0.65), true, 20.0, false, true, true)
+	_place("sandbag_barricade", Vector3(5.8, 0.0, 3.2), -132.0, Vector3(2.0, 0.72, 0.65), true, 20.0, false, true, true)
+
+	# --- OUTER TACTICAL POCKETS (Hesco bunkers, crates & red barrel clusters!) ---
+	_place("fortress_hesco_barrier", Vector3(-11.4, 0.0, -8.8), -22.0, Vector3(2.1, 1.1, 1.02), true, 20.0, false, true, true, [], true)
+	_place("fortress_hesco_barrier", Vector3(11.4, 0.0, 8.8), 158.0, Vector3(2.1, 1.1, 1.02), true, 20.0, false, true, true, [], true)
+	_place("crate_metal_ammo", Vector3(-9.8, 0.0, -1.8), 22.0, Vector3(1.0, 0.85, 1.0), true, 20.0, false, true, true, [], true)
+	_place("crate_metal_ammo", Vector3(9.8, 0.0, 1.8), -18.0, Vector3(1.0, 0.85, 1.0), true, 20.0, false, true, true, [], true)
+	_place("barrel_fuel_red", Vector3(-9.2, 0.0, -0.6), 0.0, Vector3(0.75, 1.0, 0.75), true, 20.0, false, true, true, [], true)
+	_place("barrel_fuel_red", Vector3(9.2, 0.0, 0.6), 0.0, Vector3(0.75, 1.0, 0.75), true, 20.0, false, true, true, [], true)
+	_place("hazard_fuel_pallet", Vector3(-8.4, 0.0, 11.4), 16.0, Vector3(1.28, 0.95, 1.28), true, 20.0, false, false, true, [], true)
+	_place("hazard_fuel_pallet", Vector3(8.4, 0.0, -11.4), -16.0, Vector3(1.28, 0.95, 1.28), true, 20.0, false, false, true, [], true)
+	_place("wall_concrete_corner", Vector3(-12.8, 0.0, 10.6), 25.0, Vector3(1.8, 1.0, 1.8), true, 20.0, false, true, true, [], true)
+	_place("wall_concrete_corner", Vector3(12.8, 0.0, -10.6), -155.0, Vector3(1.8, 1.0, 1.8), true, 20.0, false, true, true, [], true)
+
+	# --- 2 SMOKING BROKEN TANK WRECKS IN RINGED EARTHEN FOXHOLE BERMS ---
+	var berm_mat := StandardMaterial3D.new()
+	berm_mat.albedo_color = Color("#5a4733")
+	berm_mat.roughness = 0.95
+	_add_smoking_tank_wreck("res://assets/tanks/slugger.glb", Vector3(-4.8, 0.0, -12.6), 148.0, berm_mat, true)
+	_add_smoking_tank_wreck("res://assets/tanks/cowboy.glb", Vector3(4.8, 0.0, 12.6), -34.0, berm_mat, true)
+
+	# Soft overhead warm battlefield lamp near center pit
+	_add_warm_lamp_pool(Vector3(0.0, 5.2, 0.0), Color("#ffdfa8"), 2.1, 16.0, false)
+
+
+# ---------------------------------------------------------------------------
+# MAP 3: FORWARD OUTPOST (Real CC0/MIT Scanned Models, Poly Haven PBR & HDRI)
+# ---------------------------------------------------------------------------
+
+const EXT_BASE := "res://assets/external_mit/"
+const WW_BASE := "res://assets/ww_pack/"
+const PH_TEX_BASE := "res://assets/textures/polyhaven/"
+
+
+func _place_ww(
+	ww_id: String,
+	pos: Vector3,
+	yaw_deg: float = 0.0,
+	size: Vector3 = Vector3(1.0, 1.0, 1.0),
+	destructible: bool = false,
+	hp: float = 20.0,
+	floor_pad: bool = false,
+	scale_mul: float = 1.0
+) -> DestructibleProp:
+	var p := DestructibleProp.new()
+	p.prop_id = ww_id
+	p.intact_glb = WW_BASE + ww_id + ".glb"
+	p.is_destructible = destructible
+	p.skip_realism_override = true
+	p.max_hp = DestructibleProp.get_rebalanced_hp(ww_id, hp) if destructible else hp
+	p.is_floor_pad = floor_pad
+	p.collider_size = size
+	p.collider_offset = Vector3(0.0, size.y * 0.5, 0.0)
+	p.position = pos
+	p.rotation_degrees = Vector3(0.0, yaw_deg, 0.0)
+	p.scale = Vector3.ONE * scale_mul
+	_props_root.add_child(p)
+	return p
+
+
+var _sky_cache: Dictionary = {}
+
+
+func _apply_map_sky(use_hdri: bool, hdr_name: String = "meadow_2_2k.hdr") -> void:
+	if _world_env == null or _world_env.environment == null:
+		return
+	if use_hdri:
+		if not _sky_cache.has(hdr_name):
+			var hdr_path := PH_TEX_BASE + hdr_name
+			if ResourceLoader.exists(hdr_path):
+				var ptex := load(hdr_path) as Texture2D
+				if ptex != null:
+					var ps := Sky.new()
+					var pmat := PanoramaSkyMaterial.new()
+					pmat.panorama = ptex
+					ps.sky_material = pmat
+					_sky_cache[hdr_name] = ps
+		if _sky_cache.has(hdr_name):
+			_world_env.environment.sky = _sky_cache[hdr_name]
+			return
+	if _procedural_sky != null:
+		_world_env.environment.sky = _procedural_sky
+
+
+func _place_ext(
+	ext_id: String,
+	pos: Vector3,
+	yaw_deg: float = 0.0,
+	size: Vector3 = Vector3(1.0, 1.0, 1.0),
+	destructible: bool = false,
+	hp: float = 20.0,
+	floor_pad: bool = false,
+	scale_mul: float = 1.0
+) -> DestructibleProp:
+	var p := DestructibleProp.new()
+	p.prop_id = ext_id
+	p.intact_glb = EXT_BASE + ext_id + ".glb"
+	p.is_destructible = destructible
+	p.skip_realism_override = true
+	p.max_hp = DestructibleProp.get_rebalanced_hp(ext_id, hp) if destructible else hp
+	p.is_floor_pad = floor_pad
+	p.collider_size = size
+	p.collider_offset = Vector3(0.0, size.y * 0.5, 0.0)
+	p.position = pos
+	p.rotation_degrees = Vector3(0.0, yaw_deg, 0.0)
+	p.scale = Vector3.ONE * scale_mul
+	_props_root.add_child(p)
+	return p
+
+
+static var _outpost_terrain_shader: Shader
+
+
+static func _get_outpost_terrain_shader() -> Shader:
+	if _outpost_terrain_shader != null:
+		return _outpost_terrain_shader
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode cull_back;
+
+uniform sampler2D tex_grass_alb : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_grass_nrm : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_grass_rgh : hint_roughness_r, filter_linear_mipmap_anisotropic, repeat_enable;
+
+uniform sampler2D tex_road_alb : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_road_nrm : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_road_rgh : hint_roughness_r, filter_linear_mipmap_anisotropic, repeat_enable;
+
+uniform sampler2D tex_conc_alb : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_conc_nrm : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_conc_rgh : hint_roughness_r, filter_linear_mipmap_anisotropic, repeat_enable;
+
+uniform sampler2D tex_rock_alb : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_rock_nrm : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_rock_rgh : hint_roughness_r, filter_linear_mipmap_anisotropic, repeat_enable;
+
+varying vec3 v_world_pos;
+
+float hash21(vec2 p) {
+	p = fract(p * vec2(127.1, 311.7));
+	p += dot(p, p + 34.23);
+	return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+	           mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+
+float fbm(vec2 p) {
+	float v = 0.0;
+	float a = 0.5;
+	mat2 rot = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80));
+	for (int i = 0; i < 4; i++) {
+		v += a * vnoise(p);
+		p = rot * p * 2.03;
+		a *= 0.5;
+	}
+	return v;
+}
+
+float sd_segment(vec2 p, vec2 a, vec2 b) {
+	vec2 pa = p - a, ba = b - a;
+	float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+	return length(pa - ba * h);
+}
+
+void vertex() {
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+void fragment() {
+	vec2 wp = v_world_pos.xz;
+	mat2 r37 = mat2(vec2(0.7986, -0.6018), vec2(0.6018, 0.7986));
+	vec2 uv_f = wp * 0.16;
+	vec2 uv_m = (r37 * wp) * 0.048;
+
+	float macro_n = fbm(wp * 0.08);
+	float patch_n = fbm(wp * 0.19 + vec2(4.1, -9.2));
+	float edge_warp = (patch_n - 0.5) * 1.9 + (macro_n - 0.5) * 1.3;
+
+	// Lush meadow base (grass_path_2/3 blended with realistic European olive-green grass patches!)
+	vec3 g_raw = mix(texture(tex_grass_alb, uv_f).rgb, texture(tex_grass_alb, uv_m * 1.8).rgb, 0.36);
+	vec3 grass_green = g_raw * vec3(0.70, 0.94, 0.54);
+	vec3 grass_lush = mix(g_raw * vec3(0.88, 0.90, 0.72), grass_green, smoothstep(0.28, 0.72, macro_n) * 0.85 + 0.15);
+	// Even richer full-grown green outside the worn inner town square
+	float outer_d = max(abs(wp.x) - 18.0, abs(wp.y) - 12.5);
+	float meadow_boost = smoothstep(-4.0, 6.0, outer_d + edge_warp * 0.9);
+	grass_lush = mix(grass_lush, g_raw * vec3(0.56, 0.86, 0.44), meadow_boost * 0.65);
+
+	vec3 g_nrm = mix(texture(tex_grass_nrm, uv_f).rgb, texture(tex_grass_nrm, uv_m * 1.8).rgb, 0.30);
+	float g_rgh = clamp(texture(tex_grass_rgh, uv_f).r * 0.98, 0.62, 0.96);
+
+	// Damaged cracked asphalt town road (desaturated realistic charcoal-brown)
+	vec3 rd_raw = texture(tex_road_alb, uv_f * 1.15).rgb;
+	float rlum = dot(rd_raw, vec3(0.299, 0.587, 0.114));
+	vec3 rd_a = mix(vec3(rlum), rd_raw, 0.25) * vec3(0.95, 0.94, 0.90);
+	vec3 rd_n = texture(tex_road_nrm, uv_f * 1.15).rgb;
+	float rd_r = clamp(texture(tex_road_rgh, uv_f * 1.15).r, 0.48, 0.92);
+
+	// Worn courtyard dirty concrete
+	vec3 conc_a = texture(tex_conc_alb, uv_f * 0.95).rgb * vec3(0.88, 0.86, 0.80);
+	vec3 conc_n = texture(tex_conc_nrm, uv_f * 0.95).rgb;
+	float conc_r = texture(tex_conc_rgh, uv_f * 0.95).r;
+
+	// Crushed stone rail ballast
+	vec3 rock_a = texture(tex_rock_alb, wp * 0.20).rgb * vec3(0.90, 0.89, 0.84);
+	vec3 rock_n = texture(tex_rock_nrm, wp * 0.20).rgb;
+	float rock_r = texture(tex_rock_rgh, wp * 0.20).r;
+
+	// Main East-West damaged asphalt village street + North-South lane
+	float d_ew = sd_segment(wp, vec2(-25.0, -0.5), vec2(25.0, 0.5));
+	float d_ns = sd_segment(wp, vec2(-0.8, -19.0), vec2(0.8, 19.0));
+	float d_road = min(d_ew, d_ns);
+	float road_mask = 1.0 - smoothstep(2.2, 4.1, d_road + edge_warp * 0.45);
+
+	// Worn concrete town plaza & West HQ apron
+	float d_plaza = length(wp * vec2(0.85, 1.05));
+	float conc_mask = (1.0 - smoothstep(3.8, 7.6, d_plaza + edge_warp * 0.85)) * 0.68;
+	float d_west_yard = length((wp - vec2(-16.0, -7.8)) * vec2(0.75, 0.85));
+	conc_mask = max(conc_mask, (1.0 - smoothstep(3.0, 6.2, d_west_yard + edge_warp * 0.7)) * 0.58);
+
+	// Diagonal crushed-stone railway ballast bed across East yard
+	float d_rail = sd_segment(wp, vec2(6.5, 17.5), vec2(26.5, -2.5));
+	float rail_mask = 1.0 - smoothstep(1.5, 4.0, d_rail + edge_warp * 0.60);
+
+	// Composite naturally!
+	vec3 alb = grass_lush * mix(0.88, 1.08, macro_n);
+	vec3 nrm = g_nrm;
+	float rgh = g_rgh;
+
+	alb = mix(alb, conc_a, conc_mask);
+	nrm = mix(nrm, conc_n, conc_mask * 0.65);
+	rgh = mix(rgh, conc_r, conc_mask * 0.65);
+
+	alb = mix(alb, rd_a, road_mask * 0.86);
+	nrm = mix(nrm, rd_n, road_mask * 0.75);
+	rgh = mix(rgh, rd_r, road_mask * 0.75);
+
+	alb = mix(alb, rock_a, rail_mask * 0.90);
+	nrm = mix(nrm, rock_n, rail_mask * 0.80);
+	rgh = mix(rgh, rock_r, rail_mask * 0.70);
+
+	// Subtle dirt darkening inside the worn center square
+	float damp_n = smoothstep(0.60, 0.84, fbm(wp * 0.16 + vec2(-6.2, 8.4)));
+	alb *= mix(1.0, 0.78, damp_n * road_mask * 0.7);
+	rgh = clamp(mix(rgh, 0.44, damp_n * road_mask * 0.55), 0.40, 0.96);
+
+	ALBEDO = alb;
+	NORMAL_MAP = nrm;
+	NORMAL_MAP_DEPTH = 1.55;
+	ROUGHNESS = rgh;
+	METALLIC = 0.02;
+	SPECULAR = mix(0.24, 0.44, road_mask * 0.7);
+}
+"""
+	_outpost_terrain_shader = sh
+	return _outpost_terrain_shader
+
+
+func _build_floor_outpost() -> void:
+	# Playable flat collision slab (48x36 + margin)
+	var floor_body := StaticBody3D.new()
+	floor_body.name = "Floor"
+	floor_body.collision_layer = 1
+	floor_body.collision_mask = 0
+	_floor_root.add_child(floor_body)
+
+	var col := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(ARENA_W + 6.0, 1.0, ARENA_D + 6.0)
+	col.shape = box
+	col.position = Vector3(0.0, -0.5, 0.0)
+	floor_body.add_child(col)
+
+	# Huge seamless 190m x 160m grassy hillside ground extending into horizon fog
+	var mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(190.0, 160.0)
+	pm.subdivide_width = 72
+	pm.subdivide_depth = 60
+	var arrays := pm.get_mesh_arrays()
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	for i in range(verts.size()):
+		var v: Vector3 = verts[i]
+		var ox := maxf(0.0, absf(v.x) - (HALF_W + 1.5))
+		var oz := maxf(0.0, absf(v.z) - (HALF_D + 1.5))
+		var od := sqrt(ox * ox + oz * oz)
+		var hill := 0.0
+		if od > 0.01:
+			hill = clampf(od * 0.14, 0.0, 6.2) + sin(v.x * 0.13 + v.z * 0.09) * minf(od * 0.07, 1.6)
+		verts[i] = Vector3(v.x, hill, v.z)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	var arr_m := ArrayMesh.new()
+	arr_m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var st := SurfaceTool.new()
+	st.create_from(arr_m, 0)
+	st.generate_normals()
+	st.generate_tangents()
+	mi.mesh = st.commit()
+
+	var g_alb := PH_TEX_BASE + "grass_path_2_albedo.jpg"
+	var r_alb := PH_TEX_BASE + "road_damaged_albedo.jpg"
+	var c_alb := PH_TEX_BASE + "dirty_concrete_albedo.jpg"
+	var k_alb := PH_TEX_BASE + "rocks_ground_02_albedo.jpg"
+	if ResourceLoader.exists(g_alb) and ResourceLoader.exists(r_alb) and ResourceLoader.exists(c_alb) and ResourceLoader.exists(k_alb):
+		var sm := ShaderMaterial.new()
+		sm.shader = _get_outpost_terrain_shader()
+		sm.set_shader_parameter("tex_grass_alb", load(g_alb) as Texture2D)
+		sm.set_shader_parameter("tex_grass_nrm", load(PH_TEX_BASE + "grass_path_2_normal.png") as Texture2D)
+		sm.set_shader_parameter("tex_grass_rgh", load(PH_TEX_BASE + "grass_path_2_roughness.png") as Texture2D)
+		sm.set_shader_parameter("tex_road_alb", load(r_alb) as Texture2D)
+		sm.set_shader_parameter("tex_road_nrm", load(PH_TEX_BASE + "road_damaged_normal.png") as Texture2D)
+		sm.set_shader_parameter("tex_road_rgh", load(PH_TEX_BASE + "road_damaged_roughness.png") as Texture2D)
+		sm.set_shader_parameter("tex_conc_alb", load(c_alb) as Texture2D)
+		sm.set_shader_parameter("tex_conc_nrm", load(PH_TEX_BASE + "dirty_concrete_normal.png") as Texture2D)
+		sm.set_shader_parameter("tex_conc_rgh", load(PH_TEX_BASE + "dirty_concrete_roughness.png") as Texture2D)
+		sm.set_shader_parameter("tex_rock_alb", load(k_alb) as Texture2D)
+		sm.set_shader_parameter("tex_rock_nrm", load(PH_TEX_BASE + "rocks_ground_02_normal.png") as Texture2D)
+		sm.set_shader_parameter("tex_rock_rgh", load(PH_TEX_BASE + "rocks_ground_02_roughness.png") as Texture2D)
+		mi.material_override = sm
+	floor_body.add_child(mi)
+
+	# Subtle blast scorches near the bombed bus, T-34 wreck, and ruins
+	_add_crater_stain(Vector3(-1.8, 0.017, -3.2), 2.8, Color(0.12, 0.11, 0.10, 0.62))
+	_add_crater_stain(Vector3(1.8, 0.017, 3.8), 2.6, Color(0.12, 0.11, 0.10, 0.58))
+	_add_crater_stain(Vector3(-11.8, 0.017, -2.6), 2.1, Color(0.14, 0.12, 0.11, 0.48))
+
+	# Rainwater puddles reflecting the meadow HDRI sky along the road curb
+	var psh := _get_puddle_shader()
+	var pidx := 0
+	for pd in [
+		[Vector3(-6.4, 0.015, 1.4), Vector2(2.4, 1.4), 14.0],
+		[Vector3(5.8, 0.015, -1.6), Vector2(2.2, 1.3), -18.0],
+		[Vector3(-2.6, 0.015, 7.2), Vector2(2.0, 1.2), 28.0],
+	]:
+		var pl := MeshInstance3D.new()
+		var ppm := PlaneMesh.new()
+		ppm.size = pd[1]
+		pl.mesh = ppm
+		pl.position = pd[0]
+		pl.rotation_degrees = Vector3(0.0, float(pd[2]), 0.0)
+		var pmat := ShaderMaterial.new()
+		pmat.shader = psh
+		pmat.set_shader_parameter("seed_offset", float(pidx) * 4.3 + 2.7)
+		pl.material_override = pmat
+		pl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_floor_root.add_child(pl)
+		pidx += 1
+
+
+static var _pine_bough_tex: Texture2D
+static var _bark_mat_cached: StandardMaterial3D
+
+
+static func _get_pine_bough_tex() -> Texture2D:
+	if _pine_bough_tex != null:
+		return _pine_bough_tex
+	var sz := 256
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4207
+	# Paint an organic layered evergreen bough spray (zero flat geometric cone look!)
+	var cx := float(sz) * 0.5
+	var cy := float(sz) * 0.5
+	for _i in range(460):
+		var ang := rng.randf_range(0.0, TAU)
+		var r := pow(rng.randf(), 0.65) * (float(sz) * 0.44)
+		var px := cx + cos(ang) * r
+		var py := cy + sin(ang) * r
+		var frond_len := rng.randf_range(12.0, 28.0) * (1.0 - r / (float(sz) * 0.55) * 0.4)
+		var fang := ang + rng.randf_range(-0.55, 0.55)
+		var shade := rng.randf_range(0.68, 1.18)
+		var col := Color(0.14 * shade, 0.21 * shade, 0.11 * shade, 1.0)
+		var steps := int(frond_len)
+		for s in range(steps):
+			var t := float(s) / maxf(1.0, float(steps))
+			var bx := px + cos(fang) * float(s)
+			var by := py + sin(fang) * float(s)
+			var w := int(lerpf(3.0, 1.0, t))
+			for ox in range(-w, w + 1):
+				for oy in range(-w, w + 1):
+					var ix := int(bx) + ox
+					var iy := int(by) + oy
+					if ix >= 0 and ix < sz and iy >= 0 and iy < sz:
+						img.set_pixel(ix, iy, col)
+	img.generate_mipmaps()
+	_pine_bough_tex = ImageTexture.create_from_image(img)
+	return _pine_bough_tex
+
+
+func _add_forest_pine(pos: Vector3, scale_mul: float, yaw_deg: float) -> void:
+	# Realistic layered evergreen tree built from jagged alpha-cutout pine needle bough cards
+	# + rough tapered bark trunk (replaces blocky low-poly cones!)
+	var tree := Node3D.new()
+	tree.position = pos
+	tree.rotation_degrees = Vector3(0.0, yaw_deg, 0.0)
+	tree.scale = Vector3.ONE * scale_mul
+	_decor_root.add_child(tree)
+
+	if _bark_mat_cached == null:
+		_bark_mat_cached = StandardMaterial3D.new()
+		_bark_mat_cached.albedo_color = Color("#34271c")
+		_bark_mat_cached.roughness = 0.96
+	var trunk := MeshInstance3D.new()
+	var tcyl := CylinderMesh.new()
+	tcyl.top_radius = 0.09
+	tcyl.bottom_radius = 0.25
+	tcyl.height = 4.6
+	tcyl.radial_segments = 7
+	trunk.mesh = tcyl
+	trunk.position = Vector3(0.0, 2.25, 0.0)
+	trunk.material_override = _bark_mat_cached
+	tree.add_child(trunk)
+
+	var btex := _get_pine_bough_tex()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(absf(pos.x * 73.0 + pos.z * 131.0 + yaw_deg))
+	for tier in range(8):
+		var ty := 1.45 + float(tier) * 0.52
+		var sz := lerpf(4.8, 1.45, float(tier) / 7.0) * rng.randf_range(0.92, 1.12)
+		var card_mat := StandardMaterial3D.new()
+		card_mat.albedo_texture = btex
+		var bright := lerpf(0.74, 1.24, float(tier) / 7.0)
+		card_mat.albedo_color = Color(bright, bright * 1.03, bright * 0.92)
+		card_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		card_mat.alpha_scissor_threshold = 0.42
+		card_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		card_mat.roughness = 0.92
+		# Two crossed drooping bough planes per tier so silhouettes stay full even at low camera angles
+		for sub in range(2):
+			var plane := MeshInstance3D.new()
+			var pm := PlaneMesh.new()
+			pm.size = Vector2(sz, sz)
+			plane.mesh = pm
+			plane.position = Vector3(rng.randf_range(-0.14, 0.14), ty + float(sub) * 0.18, rng.randf_range(-0.14, 0.14))
+			plane.rotation_degrees = Vector3(rng.randf_range(-28.0, 28.0), float(tier) * 37.0 + float(sub) * 52.0 + rng.randf_range(-10.0, 10.0), rng.randf_range(-28.0, 28.0))
+			plane.material_override = card_mat
+			tree.add_child(plane)
+
+
+func _build_perimeter_outpost() -> void:
+	# Edge-to-edge low ruined concrete/blast perimeter framing a REAL bombed-out village!
+	for x in range(-21, 22, 3):
+		_place("perimeter_blast_wall", Vector3(float(x), 0.0, -HALF_D), 0.0, Vector3(3.0, 2.0, 0.9))
+		_place("perimeter_blast_wall", Vector3(float(x), 0.0, HALF_D), 180.0, Vector3(3.0, 2.0, 0.9))
+	for z in range(-15, 16, 3):
+		_place("perimeter_blast_wall", Vector3(-HALF_W, 0.0, float(z)), 90.0, Vector3(3.0, 2.0, 0.9))
+		_place("perimeter_blast_wall", Vector3(HALF_W, 0.0, float(z)), -90.0, Vector3(3.0, 2.0, 0.9))
+
+	for cp in [
+		[Vector3(-HALF_W, 0.0, -HALF_D), 180.0],
+		[Vector3(HALF_W, 0.0, -HALF_D), 90.0],
+		[Vector3(-HALF_W, 0.0, HALF_D), -90.0],
+		[Vector3(HALF_W, 0.0, HALF_D), 0.0],
+	]:
+		_place("pillar_structural", cp[0], float(cp[1]), Vector3(1.4, 2.4, 1.4))
+
+	# Outer rolling-hill background skyline: real WW ruins + REAL photograph-quality trees!
+	var bg_ruins := [
+		["ww_ruin_tall", Vector3(-28.5, 0.4, -14.0), 14.0, 1.25],
+		["ww_ruin_wide", Vector3(29.0, 0.4, -11.5), -22.0, 1.20],
+		["ww_ruin_tower", Vector3(-11.0, 0.7, -23.0), 8.0, 1.25],
+		["ww_ruin_narrow", Vector3(12.5, 0.7, -22.5), -16.0, 1.25],
+		["ww_wood_house", Vector3(-29.5, 0.5, 8.5), 42.0, 1.15],
+	]
+	for br in bg_ruins:
+		_place_ww(br[0], br[1], float(br[2]), Vector3.ONE, false, 1.0, true, float(br[3]))
+
+	# Real Poly Haven tree_small_02 foliage ring on the grassy hills (zero procedural cones!)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9182
+	for i in range(28):
+		var ang := float(i) * (TAU / 28.0) + rng.randf_range(-0.07, 0.07)
+		var ring_d := rng.randf_range(0.0, 1.0)
+		var tx := cos(ang) * lerpf(26.8, 36.0, ring_d)
+		var tz := sin(ang) * lerpf(20.2, 28.5, ring_d)
+		if tz > 18.8 and absf(tx) < 20.0:
+			continue
+		var ox := maxf(0.0, absf(tx) - (HALF_W + 1.5))
+		var oz := maxf(0.0, absf(tz) - (HALF_D + 1.5))
+		var od := sqrt(ox * ox + oz * oz)
+		var ty := clampf(od * 0.14, 0.0, 6.2) + sin(tx * 0.13 + tz * 0.09) * minf(od * 0.07, 1.6) - 0.12
+		_place_ww("ph_tree_small", Vector3(tx, ty, tz), rng.randf_range(0.0, 360.0), Vector3.ONE, false, 1.0, true, rng.randf_range(1.15, 1.65))
+
+	# Lush grass clumps, shrubs & mossy boulders tucked naturally along all 4 walls!
+	for x in range(-20, 21, 5):
+		_place_ww("ph_shrub_04", Vector3(float(x), 0.0, -16.6), rng.randf_range(0.0, 360.0), Vector3.ONE, false, 1.0, true, 1.65)
+		_place_ww("ph_shrub_02", Vector3(float(x) + 2.2, 0.0, 16.5), rng.randf_range(0.0, 360.0), Vector3.ONE, false, 1.0, true, 0.85)
+	for z in range(-14, 15, 6):
+		_place_ww("ph_shrub_04", Vector3(-22.6, 0.0, float(z)), rng.randf_range(0.0, 360.0), Vector3.ONE, false, 1.0, true, 1.7)
+		_place_ww("ph_shrub_04", Vector3(22.6, 0.0, float(z)), rng.randf_range(0.0, 360.0), Vector3.ONE, false, 1.0, true, 1.7)
+
+	# Hard safety outer collider box
+	var bbody := StaticBody3D.new()
+	bbody.name = "OutpostBounds"
+	bbody.collision_layer = 1
+	bbody.collision_mask = 0
+	_floor_root.add_child(bbody)
+	for bdef in [
+		[Vector3(0.0, 1.5, -HALF_D - 0.5), Vector3(ARENA_W + 4.0, 3.0, 1.0)],
+		[Vector3(0.0, 1.5, HALF_D + 0.5), Vector3(ARENA_W + 4.0, 3.0, 1.0)],
+		[Vector3(-HALF_W - 0.5, 1.5, 0.0), Vector3(1.0, 3.0, ARENA_D + 4.0)],
+		[Vector3(HALF_W + 0.5, 1.5, 0.0), Vector3(1.0, 3.0, ARENA_D + 4.0)],
+	]:
+		var cs := CollisionShape3D.new()
+		var bx := BoxShape3D.new()
+		bx.size = bdef[1]
+		cs.shape = bx
+		cs.position = bdef[0]
+		bbody.add_child(cs)
+
+
+func _build_forward_outpost() -> void:
+	# Tactical objective pads grounded smoothly inside street plaza & flanks
+	_place("repair_bay_pad", Vector3(0.0, 0.0, 0.2), 0.0, Vector3.ONE, false, 1.0, true)
+	repair_pad_positions = [Vector3(0.0, 0.0, 0.2)]
+	_place("supply_drop_pad", Vector3(-11.2, 0.0, 1.8), -8.0, Vector3.ONE, false, 1.0, true)
+	_place("supply_drop_pad", Vector3(10.6, 0.0, -1.6), 14.0, Vector3.ONE, false, 1.0, true)
+	supply_pad_positions = [Vector3(-11.2, 0.0, 1.8), Vector3(10.6, 0.0, -1.6)]
+
+	# =========================================================================
+	# WEST QUARTER: Bombed Corner Town, Wood House & Roadblock Street Fight
+	# =========================================================================
+	_place_ww("ww_ruin_corner", Vector3(-18.6, 0.0, -10.8), 10.0, Vector3(6.4, 5.2, 5.6))
+	_place_ww("ww_brick_ruin", Vector3(-6.4, 0.0, -11.4), 6.0, Vector3(6.8, 3.6, 5.4))
+	_place_ww("ww_wood_house", Vector3(-18.6, 0.0, 10.2), 26.0, Vector3(5.8, 4.2, 5.2))
+	_place_ext("ph_flood_lights", Vector3(-13.8, 0.0, -13.0), -28.0, Vector3(1.2, 2.34, 1.2))
+	_add_warm_lamp_pool(Vector3(-13.0, 2.6, -11.8), Color("#ffdfa8"), 3.2, 14.0, true)
+	_place_ext("ph_barrel_stove", Vector3(-14.2, 0.0, 8.6), 0.0, Vector3(0.62, 0.86, 0.62), true, 20.0)
+	_add_warm_lamp_pool(Vector3(-14.2, 0.65, 8.6), Color("#ff7a22"), 1.2, 7.0, false)
+	_place_ext("ph_military_crate", Vector3(-14.8, 0.0, -6.2), 16.0, Vector3(1.82, 0.35, 0.98), false, 1.0, true)
+	_place_ext("ph_barrel_rust", Vector3(-13.2, 0.0, -5.6), 0.0, Vector3(0.65, 0.93, 0.65), true, 20.0)
+	_place_ww("ww_car_wreck", Vector3(-11.4, 0.0, -3.2), 26.0, Vector3(3.3, 1.05, 1.75))
+	_place_ext("ph_concrete_barrier_b", Vector3(-8.4, 0.0, 4.8), 96.0, Vector3(1.57, 1.11, 0.44), true, 20.0)
+	_place_ext("ph_concrete_barrier_a", Vector3(-8.2, 0.0, -4.6), 80.0, Vector3(1.55, 0.83, 0.64), true, 20.0)
+	_place("sandbag_barricade", Vector3(-12.6, 0.0, 5.2), 42.0, Vector3(2.0, 0.72, 0.65), true, 20.0, false, true, true)
+	_place("czech_hedgehog", Vector3(-9.4, 0.0, 10.6), 28.0, Vector3(1.1, 1.0, 1.1), true, 20.0, false, true, true)
+
+	# =========================================================================
+	# CENTER CROSSROADS: Bombed-Out Bus & T-34-85 Mine-Clearing Wreck!
+	# =========================================================================
+	_place_ww("ww_bus_wreck", Vector3(-1.8, 0.0, -3.6), 16.0, Vector3(6.8, 1.8, 2.0))
+	_place_ww("ww_t34_wreck", Vector3(2.0, 0.0, 4.2), -148.0, Vector3(4.2, 1.05, 1.65))
+	_place_ww("ww_ruin_pillar", Vector3(-4.2, 0.0, 3.6), 14.0, Vector3(1.2, 2.4, 1.2))
+	_place_ww("ww_ruin_pillar", Vector3(4.2, 0.0, -3.4), -32.0, Vector3(1.2, 2.4, 1.2))
+	_place_ww("ww_ruin_low", Vector3(5.6, 0.0, 11.4), -162.0, Vector3(4.6, 4.5, 6.2))
+	_place("sandbag_barricade", Vector3(-2.6, 0.0, 4.6), 132.0, Vector3(2.0, 0.72, 0.65), true, 20.0, false, true, true)
+	_place("sandbag_barricade", Vector3(2.8, 0.0, -4.4), -48.0, Vector3(2.0, 0.72, 0.65), true, 20.0, false, true, true)
+	_place_ext("ph_concrete_barrier_a", Vector3(-6.8, 0.0, -1.8), 78.0, Vector3(1.55, 0.83, 0.64), true, 20.0)
+	_place_ext("ph_concrete_barrier_a", Vector3(5.4, 0.0, 1.8), -102.0, Vector3(1.55, 0.83, 0.64), true, 20.0)
+
+	# =========================================================================
+	# EAST RAIL DEPOT: Bombed Village Corner + Tanker & Boxcar Crossing
+	# =========================================================================
+	_place_ww("ww_ruin_wide", Vector3(18.6, 0.0, -10.8), -16.0, Vector3(6.8, 6.4, 4.8))
+	_place_ww("ww_car_wreck", Vector3(10.8, 0.0, -6.2), -34.0, Vector3(3.3, 1.05, 1.75))
+	_place_ext("crates_and_barrels", Vector3(12.2, 0.0, 2.2), 28.0, Vector3(2.2, 1.07, 4.2), true, 20.0)
+	_place_ext("ph_barrel_rust", Vector3(13.6, 0.0, -0.4), 0.0, Vector3(0.65, 0.93, 0.65), true, 20.0)
+	_place_ext("ph_barrel_stove", Vector3(13.4, 0.0, -9.2), 0.0, Vector3(0.62, 0.86, 0.62), true, 20.0)
+	_add_warm_lamp_pool(Vector3(13.4, 0.65, -9.2), Color("#ff7a22"), 1.2, 7.0, false)
+	_place_ext("ph_flood_lights", Vector3(14.8, 0.0, 13.8), -138.0, Vector3(1.2, 2.34, 1.2))
+	_add_warm_lamp_pool(Vector3(13.8, 2.6, 12.6), Color("#ffdfa8"), 3.2, 15.0, true)
+
+	# Seamless diagonal railway tracks running edge-to-edge on feathered ballast!
+	for i in range(6):
+		var t: float = float(i) * 3.95
+		var ang := deg_to_rad(-45.0)
+		var pos := Vector3(7.4 + cos(ang) * t, 0.0, 16.6 + sin(ang) * t)
+		_place_ry("rail_track_segment", pos, 45.0, Vector3.ONE, true)
+	_place_ext("train_tanker_wagon", Vector3(11.6, 0.0, 12.4), 45.0, Vector3(7.2, 1.85, 1.4))
+	_place_ext("train_boxcar_mit", Vector3(19.6, 0.0, 4.4), 45.0, Vector3(7.8, 2.40, 1.5))
+
+	# =========================================================================
+	# LUSH NATURAL GRASS, SHRUBS & MOSSY ROCKS (Kills barren wasteland feel!)
+	# =========================================================================
+	_place_ww("ph_tree_small", Vector3(-11.2, 0.0, 12.6), 44.0, Vector3.ONE, false, 1.0, true, 1.15)
+	_place_ww("ph_tree_small", Vector3(2.8, 0.0, -12.8), -32.0, Vector3.ONE, false, 1.0, true, 1.25)
+	_place_ww("ph_moss_rock_b", Vector3(-2.4, 0.0, 10.6), 34.0, Vector3(2.1, 1.2, 1.2))
+	_place_ww("ph_moss_rock_c", Vector3(6.8, 0.0, -9.8), -62.0, Vector3(1.5, 0.75, 1.8))
+	_place_ext("ph_moss_rock", Vector3(-11.8, 0.0, -10.8), 112.0, Vector3(1.26, 0.83, 1.90))
+	_place_ww("ph_shrub_04", Vector3(-4.2, 0.0, 9.6), 18.0, Vector3.ONE, false, 1.0, true, 1.6)
+	_place_ww("ph_shrub_04", Vector3(7.8, 0.0, -8.2), 120.0, Vector3.ONE, false, 1.0, true, 1.6)
+	_place_ww("ph_shrub_04", Vector3(-10.4, 0.0, -9.2), 62.0, Vector3.ONE, false, 1.0, true, 1.5)
+	_place_ww("ph_shrub_02", Vector3(-7.2, 0.0, 12.8), 88.0, Vector3.ONE, false, 1.0, true, 0.8)
+
+	# Dense non-colliding lush grass tufts scattered organically along roadsides, walls & ruins!
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 6612
+	for _i in range(44):
+		var gx := rng.randf_range(-22.0, 22.0)
+		var gz := rng.randf_range(-16.0, 16.0)
+		if absf(gz) < 2.3 and absf(gx) < 20.0:
+			continue
+		if absf(gx) < 2.3 and absf(gz) < 16.0:
+			continue
+		_place_ww("ph_grass_clump", Vector3(gx, 0.0, gz), rng.randf_range(0.0, 360.0), Vector3.ONE, false, 1.0, true, rng.randf_range(1.1, 1.95))
+
+
+func _build_ground_clutter(map_id: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 8001 + map_id * 313
+
+	var anchors: Array[Vector3] = []
+	if _props_root != null:
+		for ch in _props_root.get_children():
+			if ch is DestructibleProp and not (ch as DestructibleProp).is_floor_pad:
+				anchors.append((ch as Node3D).position)
+	if anchors.is_empty():
+		return
+
+	# 1. Pebbles & gravel stones
+	var peb_mm := MultiMesh.new()
+	peb_mm.transform_format = MultiMesh.TRANSFORM_3D
+	peb_mm.instance_count = 240
+	var sp := SphereMesh.new()
+	sp.radius = 0.085
+	sp.height = 0.11
+	sp.radial_segments = 6
+	sp.rings = 4
+	peb_mm.mesh = sp
+	var peb_mat := StandardMaterial3D.new()
+	peb_mat.albedo_color = Color("#4a453f")
+	peb_mat.roughness = 0.92
+	for i in range(peb_mm.instance_count):
+		var a: Vector3 = anchors[rng.randi() % anchors.size()]
+		var ang := rng.randf_range(0.0, TAU)
+		var r := rng.randf_range(0.65, 2.65)
+		var px := clampf(a.x + cos(ang) * r, -arena_half_w + 1.0, arena_half_w - 1.0)
+		var pz := clampf(a.z + sin(ang) * r, -arena_half_d + 1.0, arena_half_d - 1.0)
+		var bs := Basis.from_euler(Vector3(0.0, rng.randf_range(0.0, TAU), 0.0))
+		bs = bs.scaled(Vector3(rng.randf_range(0.6, 1.5), rng.randf_range(0.45, 0.95), rng.randf_range(0.6, 1.4)))
+		peb_mm.set_instance_transform(i, Transform3D(bs, Vector3(px, 0.025, pz)))
+	var peb_node := MultiMeshInstance3D.new()
+	peb_node.name = "ClutterPebbles"
+	peb_node.multimesh = peb_mm
+	peb_node.material_override = peb_mat
+	peb_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_decor_root.add_child(peb_node)
+
+	# 2. Chipped concrete rubble shards
+	var chip_mm := MultiMesh.new()
+	chip_mm.transform_format = MultiMesh.TRANSFORM_3D
+	chip_mm.instance_count = 140
+	var bx := BoxMesh.new()
+	bx.size = Vector3(0.18, 0.08, 0.14)
+	chip_mm.mesh = bx
+	var chip_mat := StandardMaterial3D.new()
+	chip_mat.albedo_color = Color("#6a665f")
+	chip_mat.roughness = 0.90
+	for i in range(chip_mm.instance_count):
+		var a: Vector3 = anchors[rng.randi() % anchors.size()]
+		var ang := rng.randf_range(0.0, TAU)
+		var r := rng.randf_range(0.55, 2.25)
+		var px := clampf(a.x + cos(ang) * r, -arena_half_w + 1.0, arena_half_w - 1.0)
+		var pz := clampf(a.z + sin(ang) * r, -arena_half_d + 1.0, arena_half_d - 1.0)
+		var bs := Basis.from_euler(Vector3(rng.randf_range(-0.22, 0.22), rng.randf_range(0.0, TAU), rng.randf_range(-0.22, 0.22)))
+		bs = bs.scaled(Vector3(rng.randf_range(0.65, 1.45), rng.randf_range(0.6, 1.25), rng.randf_range(0.65, 1.35)))
+		chip_mm.set_instance_transform(i, Transform3D(bs, Vector3(px, 0.028, pz)))
+	var chip_node := MultiMeshInstance3D.new()
+	chip_node.name = "ClutterChips"
+	chip_node.multimesh = chip_mm
+	chip_node.material_override = chip_mat
+	chip_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_decor_root.add_child(chip_node)
+
+	# 3. Tiny dry grass blades tucked along walls & berms
+	if map_id != GameManager.MapId.INDUSTRIAL_YARD:
+		var gr_mm := MultiMesh.new()
+		gr_mm.transform_format = MultiMesh.TRANSFORM_3D
+		gr_mm.instance_count = 180
+		var gb := BoxMesh.new()
+		gb.size = Vector3(0.06, 0.28, 0.025)
+		gr_mm.mesh = gb
+		var gr_mat := StandardMaterial3D.new()
+		gr_mat.albedo_color = Color("#546134") if map_id == GameManager.MapId.FOREST_SAWMILL else Color("#5d5836")
+		gr_mat.roughness = 0.90
+		for i in range(gr_mm.instance_count):
+			var a: Vector3 = anchors[rng.randi() % anchors.size()]
+			var ang := rng.randf_range(0.0, TAU)
+			var r := rng.randf_range(0.65, 2.85)
+			var px := clampf(a.x + cos(ang) * r, -arena_half_w + 1.0, arena_half_w - 1.0)
+			var pz := clampf(a.z + sin(ang) * r, -arena_half_d + 1.0, arena_half_d - 1.0)
+			var bs := Basis.from_euler(Vector3(rng.randf_range(-0.38, 0.38), rng.randf_range(0.0, TAU), rng.randf_range(-0.28, 0.28)))
+			bs = bs.scaled(Vector3(rng.randf_range(0.7, 1.3), rng.randf_range(0.65, 1.35), 1.0))
+			gr_mm.set_instance_transform(i, Transform3D(bs, Vector3(px, 0.09, pz)))
+		var gr_node := MultiMeshInstance3D.new()
+		gr_node.name = "ClutterGrass"
+		gr_node.multimesh = gr_mm
+		gr_node.material_override = gr_mat
+		gr_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_decor_root.add_child(gr_node)
+
+
 func _define_spawn_points() -> void:
 	spawn_points.clear()
-	var coords := [
-		[Vector3(-16.0, 0, -2.5), -90.0],  # P1
-		[Vector3(16.0, 0, 2.5), 90.0],     # P2
-		[Vector3(-16.0, 0, 2.5), -90.0],   # P3
-		[Vector3(16.0, 0, -2.5), 90.0],    # P4
-		[Vector3(-3.2, 0, -14.2), 180.0],  # P5
-		[Vector3(3.2, 0, 14.2), 0.0],      # P6
-		[Vector3(3.2, 0, -14.2), 180.0],   # P7
-		[Vector3(-3.2, 0, 14.2), 0.0],     # P8
+	team_spawns.clear()
+	var wx := arena_half_w - 8.5
+	var wz := arena_half_d - 7.5
+	# 4-Team Spawn Markers (SpawnRed, SpawnBlue, SpawnPurple, SpawnYellow) scaled to arena bounds!
+	var red_pts: Array[Transform3D] = [
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(-90.0), 0)), Vector3(-wx, 0, -3.5)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(-90.0), 0)), Vector3(-wx, 0, 3.5)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(-90.0), 0)), Vector3(-wx + 3.0, 0, 0.0)),
 	]
-	for item in coords:
-		var t := Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(float(item[1])), 0)), item[0])
-		spawn_points.append(t)
+	var blue_pts: Array[Transform3D] = [
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(90.0), 0)), Vector3(wx, 0, 3.5)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(90.0), 0)), Vector3(wx, 0, -3.5)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(90.0), 0)), Vector3(wx - 3.0, 0, 0.0)),
+	]
+	var purple_pts: Array[Transform3D] = [
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(180.0), 0)), Vector3(-4.0, 0, -wz)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(180.0), 0)), Vector3(4.0, 0, -wz)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(180.0), 0)), Vector3(0.0, 0, -wz + 3.0)),
+	]
+	var yellow_pts: Array[Transform3D] = [
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(0.0), 0)), Vector3(4.0, 0, wz)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(0.0), 0)), Vector3(-4.0, 0, wz)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(0.0), 0)), Vector3(0.0, 0, wz - 3.0)),
+	]
+	team_spawns[0] = red_pts     # SpawnRed
+	team_spawns[1] = blue_pts    # SpawnBlue
+	team_spawns[2] = purple_pts  # SpawnPurple
+	team_spawns[3] = yellow_pts  # SpawnYellow
+	for i in range(3):
+		spawn_points.append(red_pts[i])
+		spawn_points.append(blue_pts[i])
+		spawn_points.append(purple_pts[i])
+		spawn_points.append(yellow_pts[i])
+
+
+# ===========================================================================
+# XXXXL LANDMARK HELPER + REAL PBR TEXTURING
+# ===========================================================================
+
+func _place_lm(
+	lm_id: String,
+	pos: Vector3,
+	yaw_deg: float = 0.0,
+	size: Vector3 = Vector3(1.0, 1.0, 1.0),
+	floor_pad: bool = false,
+	scale_mul: float = 1.0,
+	custom_cols: Array[Dictionary] = []
+) -> DestructibleProp:
+	var p := DestructibleProp.new()
+	p.prop_id = lm_id
+	p.intact_glb = LM_BASE + lm_id + ".glb"
+	p.is_destructible = false
+	p.skip_realism_override = true
+	p.is_floor_pad = floor_pad
+	p.collider_size = size
+	p.collider_offset = Vector3(0.0, size.y * 0.5, 0.0)
+	p.custom_colliders = custom_cols
+	p.position = pos
+	p.rotation_degrees = Vector3(0.0, yaw_deg, 0.0)
+	p.scale = Vector3.ONE * scale_mul
+	_props_root.add_child(p)
+	_apply_landmark_pbr(p)
+	return p
+
+
+func _apply_landmark_pbr(root: Node) -> void:
+	var conc_alb: Texture2D = load(PH_TEX_BASE + "dirty_concrete_albedo.jpg") as Texture2D if ResourceLoader.exists(PH_TEX_BASE + "dirty_concrete_albedo.jpg") else null
+	var conc_nrm: Texture2D = load(PH_TEX_BASE + "dirty_concrete_normal.png") as Texture2D if ResourceLoader.exists(PH_TEX_BASE + "dirty_concrete_normal.png") else null
+	var conc_rg: Texture2D = load(PH_TEX_BASE + "dirty_concrete_roughness.png") as Texture2D if ResourceLoader.exists(PH_TEX_BASE + "dirty_concrete_roughness.png") else null
+	var rd_nrm: Texture2D = load(PH_TEX_BASE + "road_damaged_normal.png") as Texture2D if ResourceLoader.exists(PH_TEX_BASE + "road_damaged_normal.png") else null
+	var mud_nrm: Texture2D = load(PH_TEX_BASE + "muddy_tracks_normal.png") as Texture2D if ResourceLoader.exists(PH_TEX_BASE + "muddy_tracks_normal.png") else null
+	var metal_alb: Texture2D = load(PH_TEX_BASE + "rusty_metal_grid_albedo.jpg") as Texture2D if ResourceLoader.exists(PH_TEX_BASE + "rusty_metal_grid_albedo.jpg") else null
+	var metal_nrm: Texture2D = load(PH_TEX_BASE + "rusty_metal_grid_normal.png") as Texture2D if ResourceLoader.exists(PH_TEX_BASE + "rusty_metal_grid_normal.png") else null
+	var stk: Array[Node] = [root]
+	while stk.size() > 0:
+		var cur: Node = stk.pop_back()
+		if cur is MeshInstance3D and (cur as MeshInstance3D).mesh != null:
+			var mi := cur as MeshInstance3D
+			for s_idx in range(mi.mesh.get_surface_count()):
+				var mat := mi.get_active_material(s_idx)
+				if not (mat is StandardMaterial3D):
+					continue
+				var sm := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+				var mlow := sm.resource_name.to_lower()
+				if "rooftin" in mlow:
+					# Weathered dark-slate corrugated steel instead of flat beige slab
+					sm.albedo_color = Color("#4d5357")
+					if metal_alb != null:
+						sm.albedo_texture = metal_alb
+					if metal_nrm != null:
+						sm.normal_enabled = true
+						sm.normal_texture = metal_nrm
+						sm.normal_scale = 1.8
+					sm.metallic = 0.58
+					sm.roughness = 0.62
+					sm.uv1_scale = Vector3(3.5, 3.5, 1.0)
+					mi.set_surface_override_material(s_idx, sm)
+				elif "trussrust" in mlow or "rustiron" in mlow:
+					sm.albedo_color = Color("#5d3c2c")
+					sm.metallic = 0.62
+					sm.roughness = 0.58
+					mi.set_surface_override_material(s_idx, sm)
+				elif "shedbrickdk" in mlow:
+					sm.albedo_color = Color("#502c22")
+					if rd_nrm != null:
+						sm.normal_enabled = true
+						sm.normal_texture = rd_nrm
+						sm.normal_scale = 1.75
+					sm.roughness = 0.94
+					sm.uv1_scale = Vector3(2.8, 2.8, 1.0)
+					mi.set_surface_override_material(s_idx, sm)
+				elif "brick" in mlow or "rubble" in mlow:
+					# Rich aged dark terracotta red-brick matching Rail Yard concept art
+					sm.albedo_color = Color("#6c3a2d")
+					if rd_nrm != null:
+						sm.normal_enabled = true
+						sm.normal_texture = rd_nrm
+						sm.normal_scale = 1.7
+					sm.roughness = 0.93
+					sm.uv1_scale = Vector3(2.6, 2.6, 1.0)
+					mi.set_surface_override_material(s_idx, sm)
+				elif "wood" in mlow or "logbark" in mlow or "sawnplank" in mlow or "logend" in mlow:
+					# Aged weathered timber instead of flat smooth tan
+					if "wooddark" in mlow or "logbark" in mlow:
+						sm.albedo_color = Color("#4d3826")
+					elif "logend" in mlow:
+						sm.albedo_color = Color("#8f6d4a")
+					else:
+						sm.albedo_color = Color("#6c5138")
+					if mud_nrm != null:
+						sm.normal_enabled = true
+						sm.normal_texture = mud_nrm
+						sm.normal_scale = 1.25
+					sm.roughness = 0.90
+					sm.metallic = 0.0
+					sm.uv1_scale = Vector3(2.2, 2.2, 1.0)
+					mi.set_surface_override_material(s_idx, sm)
+				elif ("conc" in mlow or "sand" in mlow) and conc_alb != null:
+					sm.albedo_texture = conc_alb
+					sm.normal_enabled = (conc_nrm != null)
+					sm.normal_texture = conc_nrm
+					sm.normal_scale = 1.4
+					sm.roughness_texture = conc_rg
+					sm.roughness = 0.96
+					sm.uv1_scale = Vector3(2.2, 2.2, 1.0)
+					mi.set_surface_override_material(s_idx, sm)
+		for ch in cur.get_children():
+			stk.append(ch)
+
+
+func _build_xxxxl_terrain_mesh(hw: float, hd: float, shader_mat: ShaderMaterial) -> void:
+	var floor_body := StaticBody3D.new()
+	floor_body.name = "Floor"
+	floor_body.collision_layer = 1
+	floor_body.collision_mask = 0
+	_floor_root.add_child(floor_body)
+
+	var col := CollisionShape3D.new()
+	var bx := BoxShape3D.new()
+	bx.size = Vector3(hw * 2.0 + 10.0, 1.0, hd * 2.0 + 10.0)
+	col.shape = bx
+	col.position = Vector3(0.0, -0.5, 0.0)
+	floor_body.add_child(col)
+
+	var mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(hw * 2.0 + 140.0, hd * 2.0 + 120.0)
+	pm.subdivide_width = 76
+	pm.subdivide_depth = 60
+	var arrays := pm.get_mesh_arrays()
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	for i in range(verts.size()):
+		var v: Vector3 = verts[i]
+		var ox := maxf(0.0, absf(v.x) - (hw + 2.0))
+		var oz := maxf(0.0, absf(v.z) - (hd + 2.0))
+		var od := sqrt(ox * ox + oz * oz)
+		var hill := 0.0
+		if od > 0.01:
+			hill = clampf(od * 0.16, 0.0, 8.0) + sin(v.x * 0.11 + v.z * 0.09) * minf(od * 0.08, 2.2)
+		verts[i] = Vector3(v.x, hill, v.z)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	var arr_m := ArrayMesh.new()
+	arr_m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var st := SurfaceTool.new()
+	st.create_from(arr_m, 0)
+	st.generate_normals()
+	st.generate_tangents()
+	mi.mesh = st.commit()
+	mi.material_override = shader_mat
+	floor_body.add_child(mi)
+
+	# Hard invisible outer boundary box matching exact XXXXL bounds
+	var bbody := StaticBody3D.new()
+	bbody.name = "XXXXLBounds"
+	bbody.collision_layer = 1
+	bbody.collision_mask = 0
+	_floor_root.add_child(bbody)
+	for bdef in [
+		[Vector3(0.0, 2.0, -hd - 0.5), Vector3(hw * 2.0 + 4.0, 4.0, 1.0)],
+		[Vector3(0.0, 2.0, hd + 0.5), Vector3(hw * 2.0 + 4.0, 4.0, 1.0)],
+		[Vector3(-hw - 0.5, 2.0, 0.0), Vector3(1.0, 4.0, hd * 2.0 + 4.0)],
+		[Vector3(hw + 0.5, 2.0, 0.0), Vector3(1.0, 4.0, hd * 2.0 + 4.0)],
+	]:
+		var cs := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = bdef[1]
+		cs.shape = box
+		cs.position = bdef[0]
+		bbody.add_child(cs)
+
+
+func _outer_hill_y(tx: float, tz: float, hw: float, hd: float) -> float:
+	var ox := maxf(0.0, absf(tx) - (hw + 2.0))
+	var oz := maxf(0.0, absf(tz) - (hd + 2.0))
+	var od := sqrt(ox * ox + oz * oz)
+	return clampf(od * 0.16, 0.0, 8.0) + sin(tx * 0.11 + tz * 0.09) * minf(od * 0.08, 2.2)
+
+
+# ===========================================================================
+# MAP 0: FOREST SAWMILL (XXXXL 80m x 60m — Concept Art #1)
+# ===========================================================================
+
+func _build_floor_forest_xxxxl() -> void:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode cull_back;
+uniform sampler2D tex_grass : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_grass_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_mud : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_mud_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+varying vec3 v_wp;
+float h21(vec2 p){p=fract(p*vec2(127.1,311.7));p+=dot(p,p+34.23);return fract(p.x*p.y);}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p),u=f*f*(3.0-2.0*f);return mix(mix(h21(i),h21(i+vec2(1,0)),u.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),u.x),u.y);}
+float fbm(vec2 p){float v=0.0,a=0.5;mat2 r=mat2(vec2(0.8,-0.6),vec2(0.6,0.8));for(int i=0;i<4;i++){v+=a*vn(p);p=r*p*2.02;a*=0.5;}return v;}
+float sds(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/dot(ba,ba),0.0,1.0);return length(pa-ba*h);}
+void vertex(){v_wp=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz;}
+void fragment(){
+	vec2 wp=v_wp.xz;
+	float n=fbm(wp*0.06), n2=fbm(wp*0.18+vec2(5.1,-3.7));
+	float w=(n2-0.5)*2.4+(n-0.5)*1.8;
+	vec3 g=texture(tex_grass,wp*0.13).rgb*mix(vec3(0.56,0.86,0.42),vec3(0.76,0.94,0.56),n);
+	vec3 mraw=texture(tex_mud,wp*0.14).rgb;
+	float ml=dot(mraw,vec3(0.299,0.587,0.114));
+	vec3 mud=mix(vec3(ml),mraw,0.42)*vec3(0.88,0.80,0.68);
+	// Organic curving logging dirt trails (no sterile crosshair/target pattern!)
+	vec2 q = wp + vec2(sin(wp.y * 0.085) * 4.2, cos(wp.x * 0.075) * 3.4);
+	float d_sw = sds(q, vec2(-38.0, 4.0), vec2(-18.0, 12.0));
+	float d_mid_w = sds(q, vec2(-18.0, 12.0), vec2(-4.0, 1.0));
+	float d_mid_e = sds(q, vec2(-4.0, 1.0), vec2(14.0, -4.0));
+	float d_ne = sds(q, vec2(14.0, -4.0), vec2(36.0, -14.0));
+	float d_nw = sds(q, vec2(-34.0, -12.0), vec2(-8.0, -4.0));
+	float d_se = sds(q, vec2(6.0, 5.0), vec2(34.0, 15.0));
+	float d_n_loop = sds(q, vec2(-16.0, -17.0), vec2(16.0, -19.0));
+	float d_s_loop = sds(q, vec2(-18.0, 18.0), vec2(18.0, 16.0));
+	float d_rd = min(min(min(d_sw, d_mid_w), min(d_mid_e, d_ne)), min(min(d_nw, d_se), min(d_n_loop, d_s_loop)));
+	float road_m = 1.0 - smoothstep(1.9, 5.2, d_rd + w * 0.85);
+	// Winding shallow creek carving SW & SE flanks with muddy dark olive banks
+	vec2 qc = wp + vec2(sin(wp.y * 0.14) * 1.6, cos(wp.x * 0.11) * 1.4);
+	float d_cr1 = sds(qc, vec2(-44.0, 19.0), vec2(-12.0, 8.5));
+	float d_cr2 = sds(qc, vec2(12.0, -6.5), vec2(44.0, -19.0));
+	float d_creek = min(d_cr1, d_cr2) + w * 0.65;
+	float bank_m = 1.0 - smoothstep(2.4, 5.2, d_creek);
+	float creek_m = 1.0 - smoothstep(1.4, 3.0, d_creek);
+	float yard_m = (1.0 - smoothstep(6.5, 16.5, length(wp * vec2(0.78, 1.08)) + w * 1.6)) * 0.72;
+	float patch_g = smoothstep(0.32, 0.72, n);
+	vec3 g_rich = mix(g * vec3(0.72, 0.86, 0.62), g * vec3(0.95, 0.92, 0.76), patch_g);
+	vec3 alb = mix(g_rich, mud, clamp(max(road_m * 0.85, yard_m), 0.0, 1.0));
+	// Dark wet mud along creek edge, dark olive-brown shallow stream water (no silver foil glare!)
+	alb = mix(alb, vec3(0.20, 0.17, 0.13), bank_m * 0.75);
+	alb = mix(alb, vec3(0.11, 0.16, 0.12), creek_m * 0.90);
+	vec3 nrm = mix(texture(tex_grass_n, wp * 0.13).rgb, texture(tex_mud_n, wp * 0.14).rgb, road_m * 0.65);
+	nrm = mix(nrm, vec3(0.5, 0.5, 1.0), creek_m * 0.88);
+	ALBEDO = alb * mix(0.84, 1.08, n);
+	NORMAL_MAP = nrm; NORMAL_MAP_DEPTH = 1.45;
+	ROUGHNESS = mix(0.92, 0.64, max(road_m * 0.65, bank_m * 0.5));
+	ROUGHNESS = mix(ROUGHNESS, 0.28, creek_m * 0.85);
+	SPECULAR = mix(0.22, 0.48, creek_m);
+	METALLIC = 0.0;
+}
+"""
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter("tex_grass", load(PH_TEX_BASE + "grass_path_2_albedo.jpg") as Texture2D)
+	sm.set_shader_parameter("tex_grass_n", load(PH_TEX_BASE + "grass_path_2_normal.png") as Texture2D)
+	sm.set_shader_parameter("tex_mud", load(PH_TEX_BASE + "muddy_tracks_albedo.jpg") as Texture2D)
+	sm.set_shader_parameter("tex_mud_n", load(PH_TEX_BASE + "muddy_tracks_normal.png") as Texture2D)
+	_build_xxxxl_terrain_mesh(arena_half_w, arena_half_d, sm)
+
+
+func _build_forest_sawmill_xxxxl() -> void:
+	# Objective & pickup pads
+	_place("repair_bay_pad", Vector3(0.0, 0.0, 0.0), 0.0, Vector3.ONE, false, 1.0, true)
+	repair_pad_positions = [Vector3(0.0, 0.0, 0.0)]
+	supply_pad_positions = [Vector3(-18.0, 0.0, 0.0), Vector3(18.0, 0.0, 0.0)]
+	for sp in supply_pad_positions:
+		_place("supply_drop_pad", sp, 0.0, Vector3.ONE, false, 1.0, true)
+
+	# Centerpiece Sawmill Compound (Concept Art #1!)
+	_place_ww("ww_wood_house", Vector3(-3.6, 0.0, -5.8), 18.0, Vector3(5.8, 4.2, 5.2), false, 1.0, false, 1.18)
+	_place_ww("ww_wood_house", Vector3(5.2, 0.0, 6.2), -12.0, Vector3(5.6, 4.2, 5.0), false, 1.0, false, 1.02)
+	_place_ww("ww_brick_ruin", Vector3(11.8, 0.0, -4.4), -18.0, Vector3(6.8, 3.6, 5.4))
+	# Lumber stacks clustered naturally around the sawmill yard!
+	for ls in [
+		[Vector3(-7.6, 0.0, -1.8), 22.0], [Vector3(2.2, 0.0, -9.2), -16.0],
+		[Vector3(-2.6, 0.0, 4.8), 78.0], [Vector3(8.6, 0.0, 1.6), 12.0],
+		[Vector3(-10.8, 0.0, -7.2), -34.0], [Vector3(10.2, 0.0, 9.4), 28.0],
+	]:
+		_place_lm("lumber_stack_pile", ls[0], float(ls[1]), Vector3(3.2, 1.05, 1.5))
+
+	# Wooden Tank Bridges spanning the West & East shallow creeks!
+	_place_lm("wooden_bridge_span", Vector3(-22.5, 0.0, 11.2), 18.0, Vector3.ONE, true, 1.18)
+	_place_lm("wooden_bridge_span", Vector3(21.5, 0.0, -10.2), -16.0, Vector3.ONE, true, 1.18)
+
+	# Concrete Pillbox Bunkers guarding North / South / West approaches
+	_place("bunker_small", Vector3(0.0, 0.0, -15.6), 0.0, Vector3(3.0, 1.9, 3.0))
+	_place("bunker_small", Vector3(-11.4, 0.0, 14.8), 160.0, Vector3(3.0, 1.9, 3.0))
+	_place("bunker_small", Vector3(-24.8, 0.0, -5.8), 96.0, Vector3(3.0, 1.9, 3.0))
+
+	# Team base camps (Red West, Blue East, Purple North, Yellow South!)
+	_place_ext("tent_military", Vector3(-31.0, 0.0, -11.4), 24.0, Vector3(4.8, 1.92, 4.4))
+	_place_ext("tent_military", Vector3(31.2, 0.0, 11.2), -155.0, Vector3(4.8, 1.92, 4.4))
+	_place_ext("watchtower_base", Vector3(25.0, 0.0, -21.0), 0.0, Vector3(2.0, 2.8, 2.0))
+	_place_ww("ww_t34_wreck", Vector3(-13.8, 0.0, -11.6), 34.0, Vector3(4.2, 1.05, 1.65))
+	_place_ww("ww_car_wreck", Vector3(17.6, 0.0, 12.2), -42.0, Vector3(3.3, 1.05, 1.75))
+	_place_ext("crates_and_barrels", Vector3(-16.2, 0.0, 3.8), 14.0, Vector3(2.2, 1.07, 4.2), true, 20.0)
+	_place_ext("ph_barrel_stove", Vector3(-26.2, 0.0, -8.8), 0.0, Vector3(0.62, 0.86, 0.62), true, 20.0)
+	_add_warm_lamp_pool(Vector3(-26.2, 0.65, -8.8), Color("#ff7a22"), 1.25, 8.0, false)
+
+	# Curved sandbag & Czech hedgehog trench nests
+	for sb in [
+		[Vector3(-19.2, 0.0, -8.2), 68.0], [Vector3(19.0, 0.0, 8.2), -112.0],
+		[Vector3(-5.2, 0.0, 12.4), -18.0], [Vector3(6.4, 0.0, -13.2), 16.0],
+		[Vector3(-14.6, 0.0, -1.2), 86.0], [Vector3(14.6, 0.0, 2.2), -82.0],
+	]:
+		_place("sandbag_barricade", sb[0], float(sb[1]), Vector3(2.0, 0.72, 0.65), true, 20.0, false, true, true)
+	for hz in [Vector3(-26.5, 0.0, 13.8), Vector3(-20.2, 0.0, 15.2), Vector3(24.8, 0.0, -14.2), Vector3(17.8, 0.0, -15.4)]:
+		_place("czech_hedgehog", hz, 24.0, Vector3(1.1, 1.0, 1.1), true, 20.0, false, true, true)
+
+	# Dense lush surrounding forest (real Poly Haven ph_tree_small!) + inner edge rocks/shrubs/grass
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261
+	for i in range(96):
+		var a := float(i) * (TAU / 96.0) + rng.randf_range(-0.08, 0.08)
+		var rd := rng.randf_range(0.0, 1.0)
+		var tx := cos(a) * lerpf(arena_half_w - 2.0, arena_half_w + 18.0, rd)
+		var tz := sin(a) * lerpf(arena_half_d - 1.0, arena_half_d + 14.0, rd)
+		# Keep spawn zones & south camera view lane clear
+		if absf(tx) < 33.0 and absf(tz) < 22.0:
+			continue
+		if tz > arena_half_d + 0.5 and absf(tx) < 28.0:
+			continue
+		var ty := _outer_hill_y(tx, tz, arena_half_w, arena_half_d) - 0.25
+		_place_ww("ph_tree_small", Vector3(tx, ty, tz), rng.randf_range(0.0, 360.0), Vector3.ONE, false, 1.0, true, rng.randf_range(1.65, 2.55))
+	for sh_i in range(28):
+		var sa := rng.randf_range(0.0, TAU)
+		var sx := cos(sa) * rng.randf_range(16.0, 36.0)
+		var sz := sin(sa) * rng.randf_range(12.0, 26.0)
+		_place_ww("ph_shrub_02" if (sh_i % 2 == 0) else "ph_shrub_04", Vector3(sx, 0.0, sz), rng.randf_range(0.0, 360.0), Vector3.ONE, false, 1.0, true, rng.randf_range(1.1, 1.85))
+	for r in [
+		[Vector3(-19.6, 0.0, -18.2), 24.0, 1.45], [Vector3(16.8, 0.0, -17.4), -36.0, 1.4],
+		[Vector3(-18.8, 0.0, 19.6), 72.0, 1.4], [Vector3(19.4, 0.0, 18.8), -18.0, 1.5],
+		[Vector3(-31.2, 0.0, 18.4), 48.0, 1.65], [Vector3(31.8, 0.0, -18.2), -62.0, 1.55],
+	]:
+		_place_ww("ph_moss_rock_b", r[0], float(r[1]), Vector3(2.1, 1.2, 1.2), false, 1.0, false, float(r[2]))
+	for _i in range(64):
+		var gx := rng.randf_range(-arena_half_w + 3.0, arena_half_w - 3.0)
+		var gz := rng.randf_range(-arena_half_d + 3.0, arena_half_d - 3.0)
+		if absf(gz) < 3.5 or absf(gx) < 3.5:
+			continue
+		_place_ww("ph_grass_clump", Vector3(gx, 0.0, gz), rng.randf_range(0.0, 360.0), Vector3.ONE, false, 1.0, true, rng.randf_range(1.2, 2.2))
+
+
+# ===========================================================================
+# MAP 1: OUTPOST BASTION (XXXXL 84m x 64m — Concept Art #2!)
+# ===========================================================================
+
+func _build_floor_outpost_xxxxl() -> void:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode cull_back;
+uniform sampler2D tex_dirt : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_dirt_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_rock : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_conc : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+varying vec3 v_wp;
+float h21(vec2 p){p=fract(p*vec2(127.1,311.7));p+=dot(p,p+34.23);return fract(p.x*p.y);}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p),u=f*f*(3.0-2.0*f);return mix(mix(h21(i),h21(i+vec2(1,0)),u.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),u.x),u.y);}
+float fbm(vec2 p){float v=0.0,a=0.5;mat2 r=mat2(vec2(0.8,-0.6),vec2(0.6,0.8));for(int i=0;i<4;i++){v+=a*vn(p);p=r*p*2.02;a*=0.5;}return v;}
+void vertex(){v_wp=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz;}
+void fragment(){
+	vec2 wp=v_wp.xz;
+	float n=fbm(wp*0.055), n2=fbm(wp*0.16+vec2(4.2,-7.3));
+	float w=(n2-0.5)*2.0;
+	// Warm arid sandstone-desert earth matching Outpost Bastion concept art
+	vec3 base=texture(tex_dirt,wp*0.11).rgb*vec3(1.24,1.10,0.88);
+	vec3 rock=texture(tex_rock,wp*0.16).rgb*vec3(1.12,0.98,0.80);
+	vec3 conc=texture(tex_conc,wp*0.12).rgb*vec3(1.06,1.00,0.90);
+	// Concentric ring roads + 4 radial spokes meeting the central bastion (high readability!)
+	float r_len=length(wp*vec2(0.84,1.06));
+	float ring1=1.0-smoothstep(1.9,4.5,abs(r_len-12.5)+w*0.55);
+	float ring2=1.0-smoothstep(2.2,5.0,abs(r_len-24.5)+w*0.65);
+	float spoke=1.0-smoothstep(1.9,4.3,min(abs(wp.x),abs(wp.y))+w*0.45);
+	float road_m=clamp(max(max(ring1,ring2),spoke*step(r_len,31.0)),0.0,1.0);
+	float rut=smoothstep(0.42,0.58,sin(r_len*2.1))*ring2*0.35;
+	float depot_pad=(1.0-smoothstep(6.5,12.0,length(wp-vec2(24.0,-15.0))+w*0.6))*0.82;
+	vec3 alb=mix(base,rock,smoothstep(0.35,0.75,n)*0.48);
+	// Clear worn dark-tan packed tracks so lanes read immediately on XXXL projector!
+	alb=mix(alb,base*vec3(0.56,0.50,0.42),road_m*0.78+rut*0.25);
+	alb=mix(alb,conc*vec3(0.86,0.82,0.76),depot_pad);
+	ALBEDO=alb*mix(0.86,1.08,n);
+	NORMAL_MAP=texture(tex_dirt_n,wp*0.11).rgb;
+	NORMAL_MAP_DEPTH=1.55;
+	ROUGHNESS=mix(0.92,0.68,road_m*0.58);
+	SPECULAR=0.28;
+}
+"""
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter("tex_dirt", load(PH_TEX_BASE + "forest_ground_04_albedo.jpg") as Texture2D)
+	sm.set_shader_parameter("tex_dirt_n", load(PH_TEX_BASE + "forest_ground_04_normal.png") as Texture2D)
+	sm.set_shader_parameter("tex_rock", load(PH_TEX_BASE + "rocks_ground_02_albedo.jpg") as Texture2D)
+	sm.set_shader_parameter("tex_conc", load(PH_TEX_BASE + "concrete_floor_worn_02_albedo.jpg") as Texture2D)
+	_build_xxxxl_terrain_mesh(arena_half_w, arena_half_d, sm)
+
+
+func _build_outpost_bastion_xxxxl() -> void:
+	_place("repair_bay_pad", Vector3(0.0, 0.0, 10.6), 0.0, Vector3.ONE, false, 1.0, true)
+	repair_pad_positions = [Vector3(0.0, 0.0, 10.6)]
+	supply_pad_positions = [Vector3(-19.0, 0.0, 0.0), Vector3(19.0, 0.0, 0.0)]
+	for sp in supply_pad_positions:
+		_place("supply_drop_pad", sp, 0.0, Vector3.ONE, false, 1.0, true)
+
+	# ICONIC CENTERPIECE: Octagonal concrete command bunker + tall steel comms tower!
+	_place_lm("outpost_central_bastion", Vector3(0.0, 0.0, 0.0), 0.0, Vector3(9.4, 3.3, 9.4), false, 1.15)
+	for i in range(8):
+		var a := float(i) * (TAU / 8.0)
+		if i % 2 == 0:
+			_place("sandbag_barricade", Vector3(cos(a) * 8.2, 0.0, sin(a) * 8.2), rad_to_deg(-a) + 90.0, Vector3(2.0, 0.72, 0.65), true, 20.0, false, true, true)
+		else:
+			_place("wall_concrete_straight", Vector3(cos(a) * 8.6, 0.0, sin(a) * 8.6), rad_to_deg(-a) + 90.0, Vector3(2.0, 1.0, 0.5), true, 20.0, false, true, true)
+
+	# Fortified perimeter blast walls (exact symmetric sealed corners!) + 4 corner watchtowers!
+	for i in range(28):
+		var wx := -40.5 + float(i) * 3.0
+		_place("perimeter_blast_wall", Vector3(wx, 0.0, -arena_half_d), 0.0, Vector3(3.0, 2.0, 0.9))
+		_place("perimeter_blast_wall", Vector3(wx, 0.0, arena_half_d), 180.0, Vector3(3.0, 2.0, 0.9))
+	for i in range(21):
+		var wz := -30.0 + float(i) * 3.0
+		_place("perimeter_blast_wall", Vector3(-arena_half_w, 0.0, wz), 90.0, Vector3(3.0, 2.0, 0.9))
+		_place("perimeter_blast_wall", Vector3(arena_half_w, 0.0, wz), -90.0, Vector3(3.0, 2.0, 0.9))
+	for cp in [
+		Vector3(-arena_half_w, 0.0, -arena_half_d),
+		Vector3(arena_half_w, 0.0, -arena_half_d),
+		Vector3(-arena_half_w, 0.0, arena_half_d),
+		Vector3(arena_half_w, 0.0, arena_half_d),
+	]:
+		_place("pillar_structural", cp, 0.0, Vector3(2.6, 3.2, 2.6), false, 1.0, false, false, false)
+	for wt in [
+		Vector3(-arena_half_w + 3.0, 0.0, -arena_half_d + 3.0),
+		Vector3(arena_half_w - 3.0, 0.0, -arena_half_d + 3.0),
+		Vector3(-arena_half_w + 3.0, 0.0, arena_half_d - 3.0),
+		Vector3(arena_half_w - 3.0, 0.0, arena_half_d - 3.0),
+	]:
+		_place("watchtower_base", wt, 0.0, Vector3(2.0, 2.8, 2.0))
+
+	# NE Motor Pool Depot (hangar + fuel silos, straight from Concept Art #2!)
+	_place_ext("military_hq_building", Vector3(25.5, 0.0, -18.5), 18.0, Vector3(4.5, 3.35, 8.6), false, 1.0, false, 1.15)
+	_place("fuel_storage_tank", Vector3(33.0, 0.0, -13.0), 82.0, Vector3(3.0, 1.6, 1.5))
+	_place("fuel_storage_tank", Vector3(35.8, 0.0, -13.5), 82.0, Vector3(3.0, 1.6, 1.5))
+	_place_ext("army_base_outpost", Vector3(-25.5, 0.0, -18.0), -18.0, Vector3(4.8, 3.21, 5.1), false, 1.0, false, 1.45)
+
+	# 4 Symmetric Container Staging Pockets (NW / NE / SW / SE) framing radial lanes!
+	for p in [
+		[Vector3(-18.5, 0.0, -13.5), 24.0], [Vector3(16.5, 0.0, -10.5), -22.0],
+		[Vector3(-18.5, 0.0, 13.5), -24.0], [Vector3(18.5, 0.0, 13.5), 24.0],
+	]:
+		var pos: Vector3 = p[0]
+		var ang: float = float(p[1])
+		_place("shipping_container", pos, ang, Vector3(3.0, 1.5, 1.5))
+		_place("shipping_container_open", pos + Vector3(2.6, 0.0, 2.2), ang + 12.0, Vector3(3.0, 1.5, 1.5))
+		_place("sandbag_barricade", pos + Vector3(-2.4, 0.0, 2.0), ang + 70.0, Vector3(2.0, 0.72, 0.65), true, 20.0, false, true, true)
+		_place_ext("ph_barrel_rust", pos + Vector3(3.8, 0.0, -1.8), 0.0, Vector3(0.65, 0.93, 0.65), true, 20.0)
+
+	# Field wrecks, fortified flank bunkers, trenches & outer desert dressing!
+	_place_ww("ww_t34_wreck", Vector3(24.5, 0.0, 8.5), -48.0, Vector3(4.2, 1.05, 1.65))
+	_place_ww("ww_t34_wreck", Vector3(-11.5, 0.0, -21.5), 112.0, Vector3(4.2, 1.05, 1.65))
+	_place_ww("ww_car_wreck", Vector3(-26.0, 0.0, 10.5), 32.0, Vector3(3.3, 1.05, 1.75))
+	_place_ext("tent_military", Vector3(-29.5, 0.0, 20.5), 140.0, Vector3(4.8, 1.92, 4.4))
+	_place_ext("tent_military", Vector3(2.0, 0.0, -24.5), 6.0, Vector3(4.8, 1.92, 4.4))
+	_place_ext("crates_and_barrels", Vector3(26.5, 0.0, 19.5), -26.0, Vector3(2.2, 1.07, 4.2), true, 20.0)
+	_place_ext("crates_and_barrels", Vector3(-31.0, 0.0, -4.5), 14.0, Vector3(2.2, 1.07, 4.2), true, 20.0)
+	_place("bunker_small", Vector3(-30.0, 0.0, 4.5), 88.0, Vector3(3.0, 1.9, 3.0))
+	_place("bunker_small", Vector3(31.5, 0.0, -2.5), -92.0, Vector3(3.0, 1.9, 3.0))
+	_place("shipping_container", Vector3(-1.5, 0.0, 22.5), 8.0, Vector3(3.0, 1.5, 1.5))
+	_place("jersey_barrier", Vector3(-11.5, 0.0, 2.5), 82.0, Vector3(1.5, 0.85, 0.55), true, 20.0)
+	_place("jersey_barrier", Vector3(11.5, 0.0, -2.5), -98.0, Vector3(1.5, 0.85, 0.55), true, 20.0)
+	for hz in [
+		Vector3(-12.5, 0.0, 15.5), Vector3(12.5, 0.0, 15.5),
+		Vector3(-12.5, 0.0, -15.5), Vector3(12.5, 0.0, -15.5),
+		Vector3(-33.0, 0.0, 15.5), Vector3(33.5, 0.0, 15.5),
+	]:
+		_place("czech_hedgehog", hz, 22.0, Vector3(1.1, 1.0, 1.1), true, 20.0, false, true, true)
+	for sb in [
+		[Vector3(-3.5, 0.0, -18.5), 12.0], [Vector3(4.5, 0.0, 18.5), -14.0],
+		[Vector3(29.5, 0.0, 4.5), -84.0], [Vector3(-29.5, 0.0, -11.5), 76.0],
+	]:
+		_place("sandbag_barricade", sb[0], float(sb[1]), Vector3(2.0, 0.72, 0.65), true, 20.0, false, true, true)
+	_place_ext("ph_flood_lights", Vector3(-12.0, 0.0, -24.0), -20.0, Vector3(1.2, 2.34, 1.2))
+	_place_ext("ph_flood_lights", Vector3(12.0, 0.0, 24.0), 160.0, Vector3(1.2, 2.34, 1.2))
+	_add_warm_lamp_pool(Vector3(0.0, 11.0, 0.0), Color("#ffdfa8"), 2.4, 24.0, false)
+	for rk in [
+		[Vector3(-48.0, 2.0, -24.0), 18.0, 2.4], [Vector3(48.0, 2.0, -22.0), -44.0, 2.6],
+		[Vector3(-47.0, 2.0, 22.0), 66.0, 2.3], [Vector3(48.0, 2.0, 24.0), -28.0, 2.5],
+		[Vector3(-22.0, 0.0, 26.5), 14.0, 1.4], [Vector3(22.0, 0.0, -26.5), -32.0, 1.5],
+	]:
+		_place_ww("ph_moss_rock_b", rk[0], float(rk[1]), Vector3.ONE, false, 1.0, true, float(rk[2]))
+
+
+# ===========================================================================
+# MAP 2: RAIL YARD (XXXXL 84m x 64m — Concept Art #3!)
+# ===========================================================================
+
+func _build_floor_railyard_xxxxl() -> void:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode cull_back;
+uniform sampler2D tex_conc : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_conc_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_rock : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_mud : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+varying vec3 v_wp;
+float h21(vec2 p){p=fract(p*vec2(127.1,311.7));p+=dot(p,p+34.23);return fract(p.x*p.y);}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p),u=f*f*(3.0-2.0*f);return mix(mix(h21(i),h21(i+vec2(1,0)),u.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),u.x),u.y);}
+float fbm(vec2 p){float v=0.0,a=0.5;mat2 r=mat2(vec2(0.8,-0.6),vec2(0.6,0.8));for(int i=0;i<4;i++){v+=a*vn(p);p=r*p*2.02;a*=0.5;}return v;}
+void vertex(){v_wp=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz;}
+void fragment(){
+	vec2 wp=v_wp.xz;
+	float n=fbm(wp*0.065), n2=fbm(wp*0.18+vec2(8.3,-2.4));
+	float w=(n2-0.5)*1.8;
+	vec3 conc=texture(tex_conc,wp*0.14).rgb*vec3(0.90,0.88,0.84);
+	vec3 rock=texture(tex_rock,wp*0.19).rgb*vec3(0.84,0.80,0.74);
+	vec3 mud=texture(tex_mud,wp*0.14).rgb*vec3(0.76,0.74,0.70);
+	// Rotated parallel railway corridors flanking the central ruined brick locomotive shed!
+	float a=0.50; // ~29 deg diagonal matching ang = -29 deg
+	vec2 rp=vec2(wp.x*cos(a)-wp.y*sin(a),wp.x*sin(a)+wp.y*cos(a));
+	float track_n=1.0-smoothstep(1.9,3.8,abs(rp.y+13.2)+w*0.35);
+	float track_s=1.0-smoothstep(1.9,3.8,abs(rp.y-13.2)+w*0.35);
+	float track_c=1.0-smoothstep(1.7,3.4,abs(rp.y)+w*0.35);
+	float bal=clamp(max(max(track_n,track_s),track_c*0.65),0.0,1.0);
+	float damp=smoothstep(0.62,0.86,fbm(wp*0.15+vec2(-4.0,9.0)));
+	vec3 alb=mix(mud,conc,smoothstep(0.30,0.72,n)*0.75);
+	alb=mix(alb,rock,bal*0.88);
+	alb*=mix(1.0,0.74,damp*0.6);
+	ALBEDO=alb;
+	NORMAL_MAP=texture(tex_conc_n,wp*0.14).rgb;
+	NORMAL_MAP_DEPTH=1.45;
+	ROUGHNESS=clamp(mix(0.88,0.34,damp*0.65),0.32,0.96);
+	SPECULAR=mix(0.28,0.68,damp);
+}
+"""
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter("tex_conc", load(PH_TEX_BASE + "dirty_concrete_albedo.jpg") as Texture2D)
+	sm.set_shader_parameter("tex_conc_n", load(PH_TEX_BASE + "dirty_concrete_normal.png") as Texture2D)
+	sm.set_shader_parameter("tex_rock", load(PH_TEX_BASE + "rocks_ground_02_albedo.jpg") as Texture2D)
+	sm.set_shader_parameter("tex_mud", load(PH_TEX_BASE + "muddy_tracks_albedo.jpg") as Texture2D)
+	_build_xxxxl_terrain_mesh(arena_half_w, arena_half_d, sm)
+
+
+func _build_rail_yard_xxxxl() -> void:
+	_place("repair_bay_pad", Vector3(0.0, 0.0, 0.0), 0.0, Vector3.ONE, false, 1.0, true)
+	repair_pad_positions = [Vector3(0.0, 0.0, 0.0)]
+	supply_pad_positions = [Vector3(-19.5, 0.0, 0.0), Vector3(19.5, 0.0, 0.0)]
+	for sp in supply_pad_positions:
+		_place("supply_drop_pad", sp, 0.0, Vector3.ONE, false, 1.0, true)
+
+	# Perimeter blast walls framing the industrial yard (exact symmetric sealed corners!)
+	for i in range(28):
+		var wx := -40.5 + float(i) * 3.0
+		_place("perimeter_blast_wall", Vector3(wx, 0.0, -arena_half_d), 0.0, Vector3(3.0, 2.0, 0.9))
+		_place("perimeter_blast_wall", Vector3(wx, 0.0, arena_half_d), 180.0, Vector3(3.0, 2.0, 0.9))
+	for i in range(21):
+		var wz := -30.0 + float(i) * 3.0
+		_place("perimeter_blast_wall", Vector3(-arena_half_w, 0.0, wz), 90.0, Vector3(3.0, 2.0, 0.9))
+		_place("perimeter_blast_wall", Vector3(arena_half_w, 0.0, wz), -90.0, Vector3(3.0, 2.0, 0.9))
+	for cp in [
+		Vector3(-arena_half_w, 0.0, -arena_half_d),
+		Vector3(arena_half_w, 0.0, -arena_half_d),
+		Vector3(-arena_half_w, 0.0, arena_half_d),
+		Vector3(arena_half_w, 0.0, arena_half_d),
+	]:
+		_place("pillar_structural", cp, 0.0, Vector3(2.6, 3.2, 2.6), false, 1.0, false, false, false)
+
+	# ICONIC CENTERPIECE: Ruined Red-Brick Locomotive Shed (PARALLEL to +29 deg tracks, open drive-through bays!)
+	var shed_cols: Array[Dictionary] = [
+		{"size": Vector3(15.6, 4.2, 0.65), "offset": Vector3(0.0, 2.1, -4.65)},
+		{"size": Vector3(15.6, 4.2, 0.65), "offset": Vector3(0.0, 2.1, 4.65)},
+	]
+	_place_lm("railyard_brick_shed", Vector3(0.0, 0.0, 0.0), 29.0, Vector3.ONE, false, 1.18, shed_cols)
+
+	# Parallel diagonal rail tracks + boxcars, tankers & open gondolas (clear of shed walls!)
+	var ang := deg_to_rad(-29.0)
+	var dir_v := Vector3(cos(ang), 0.0, sin(ang))
+	var perp_v := Vector3(-sin(ang), 0.0, cos(ang))
+	for lane_off in [-13.2, 13.2]:
+		for i in range(-9, 10):
+			var p := dir_v * (float(i) * 4.0) + perp_v * float(lane_off)
+			if absf(p.x) < arena_half_w - 1.5 and absf(p.z) < arena_half_d - 1.5:
+				_place_ry("rail_track_segment", p, 29.0, Vector3.ONE, true)
+
+	# Train cars parked cleanly along North & South lanes with wide crossing breaches!
+	_place_ext("train_boxcar_mit", dir_v * -15.5 + perp_v * -13.2, 29.0, Vector3(7.8, 2.4, 1.5))
+	_place_ext("train_tanker_wagon", dir_v * 14.5 + perp_v * -13.2, 29.0, Vector3(7.2, 1.85, 1.4))
+	_place_ry("rail_gondola_open", dir_v * -1.8 + perp_v * -13.2, 29.0, Vector3(4.6, 1.5, 1.9))
+	_place_ext("train_tanker_wagon", dir_v * -13.5 + perp_v * 13.2, 29.0, Vector3(7.2, 1.85, 1.4))
+	_place_ext("train_boxcar_mit", dir_v * 15.0 + perp_v * 13.2, 29.0, Vector3(7.8, 2.4, 1.5))
+	_place_ry("rail_boxcar_wreck", dir_v * 2.5 + perp_v * 13.2, 29.0, Vector3(5.0, 2.15, 1.95))
+
+	# Industrial skyline silos, brick ruins, containers & tactical cover
+	_place("water_tank_tower", Vector3(-31.0, 0.0, -21.0), 0.0, Vector3(2.0, 3.2, 2.0))
+	_place("fuel_storage_tank", Vector3(-24.0, 0.0, -22.0), 0.0, Vector3(3.0, 1.6, 1.5))
+	_place("fuel_storage_tank", Vector3(-24.0, 0.0, -19.2), 0.0, Vector3(3.0, 1.6, 1.5))
+	_place("shipping_container", Vector3(-13.0, 0.0, -24.5), 0.0, Vector3(3.0, 1.5, 1.5))
+	_place("shipping_container_open", Vector3(18.0, 0.0, 25.0), 180.0, Vector3(3.0, 1.5, 1.5))
+	_place("shipping_container", Vector3(-30.0, 0.0, 12.0), 29.0, Vector3(3.0, 1.5, 1.5))
+	_place("shipping_container", Vector3(31.0, 0.0, -10.5), 29.0, Vector3(3.0, 1.5, 1.5))
+	_place_ww("ww_brick_ruin", Vector3(25.0, 0.0, -20.5), -18.0, Vector3(6.8, 3.6, 5.4))
+	_place_ww("ww_ruin_corner", Vector3(-26.5, 0.0, 19.5), 14.0, Vector3(6.4, 5.2, 5.6))
+	_place_ww("ww_ruin_wide", Vector3(27.5, 0.0, 18.5), -16.0, Vector3(6.8, 6.4, 4.8))
+	_place_ext("crates_and_barrels", Vector3(-18.5, 0.0, 3.8), 22.0, Vector3(2.2, 1.07, 4.2), true, 20.0)
+	_place_ext("crates_and_barrels", Vector3(19.0, 0.0, -4.2), -26.0, Vector3(2.2, 1.07, 4.2), true, 20.0)
+	_place_ext("crates_and_barrels", Vector3(-2.5, 0.0, 22.5), 10.0, Vector3(2.2, 1.07, 4.2), true, 20.0)
+	_place_ww("ww_car_wreck", Vector3(-12.5, 0.0, -20.5), 16.0, Vector3(3.3, 1.05, 1.75))
+	_place_ww("ww_bus_wreck", Vector3(11.5, 0.0, 21.5), -24.0, Vector3(6.8, 1.8, 2.0))
+	_place("shipping_container", Vector3(-28.0, 0.0, 1.0), 29.0, Vector3(3.0, 1.5, 1.5))
+	_place("shipping_container_open", Vector3(27.5, 0.0, 2.2), 29.0, Vector3(3.0, 1.5, 1.5))
+	_place("watchtower_base", Vector3(-36.0, 0.0, -26.0), 0.0, Vector3(2.0, 2.8, 2.0))
+	_place("watchtower_base", Vector3(36.0, 0.0, 26.0), 0.0, Vector3(2.0, 2.8, 2.0))
+	for b in [
+		[Vector3(-12.5, 0.0, -2.5), 62.0], [Vector3(12.5, 0.0, 2.5), -118.0],
+		[Vector3(-18.5, 0.0, -10.5), 29.0], [Vector3(18.5, 0.0, 10.5), -151.0],
+	]:
+		_place_ext("ph_concrete_barrier_a", b[0], float(b[1]), Vector3(1.55, 0.83, 0.64), true, 20.0)
+	for sb in [Vector3(-14.5, 0.0, 5.2), Vector3(14.5, 0.0, -5.2), Vector3(-6.0, 0.0, 17.5), Vector3(6.0, 0.0, -17.5)]:
+		_place("sandbag_barricade", sb, 29.0, Vector3(2.0, 0.72, 0.65), true, 20.0, false, true, true)
+	_place_ext("ph_flood_lights", Vector3(-16.0, 0.0, -16.0), -35.0, Vector3(1.2, 2.34, 1.2))
+	_place_ext("ph_flood_lights", Vector3(16.0, 0.0, 16.0), 145.0, Vector3(1.2, 2.34, 1.2))
+	_add_warm_lamp_pool(Vector3(0.0, 8.5, 0.0), Color("#ffdfa8"), 2.4, 22.0, false)

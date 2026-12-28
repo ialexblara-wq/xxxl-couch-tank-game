@@ -35,6 +35,10 @@ var _koth_tick_accum := 0.0
 var _koth_zone: Node3D
 var _koth_ring: MeshInstance3D
 var _koth_disc: MeshInstance3D
+var _conquest_zone: Node3D
+var _conquest_ring: MeshInstance3D
+var _conquest_disc: MeshInstance3D
+var _conquest_hud_accum := 0.0
 
 
 func _ready() -> void:
@@ -51,6 +55,7 @@ func _ready() -> void:
 	add_child(_camera)
 
 	_build_koth_zone()
+	_build_conquest_zone()
 	_build_match_hud()
 
 	_zombie_mgr = ZombieManager.new()
@@ -126,6 +131,47 @@ func _build_koth_zone() -> void:
 	_koth_zone.add_child(_koth_disc)
 
 
+func _build_conquest_zone() -> void:
+	_conquest_zone = Node3D.new()
+	_conquest_zone.name = "ConquestZone"
+	_conquest_zone.visible = false
+	add_child(_conquest_zone)
+
+	var rad := GameManager.conquest_ring_radius
+	_conquest_ring = MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = rad - 0.35
+	tm.outer_radius = rad
+	tm.rings = 48
+	tm.ring_segments = 10
+	_conquest_ring.mesh = tm
+	_conquest_ring.position = Vector3(0.0, 0.12, 0.0)
+	_conquest_ring.scale = Vector3(1.0, 0.28, 1.0)
+	var rmat := StandardMaterial3D.new()
+	rmat.albedo_color = Color("#3b82f6")
+	rmat.emission_enabled = true
+	rmat.emission = Color("#3b82f6")
+	rmat.emission_energy_multiplier = 3.2
+	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_conquest_ring.material_override = rmat
+	_conquest_zone.add_child(_conquest_ring)
+
+	_conquest_disc = MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = rad - 0.35
+	cm.bottom_radius = rad - 0.35
+	cm.height = 0.05
+	cm.radial_segments = 36
+	_conquest_disc.mesh = cm
+	_conquest_disc.position = Vector3(0.0, 0.05, 0.0)
+	var dmat := StandardMaterial3D.new()
+	dmat.albedo_color = Color(0.23, 0.51, 0.96, 0.20)
+	dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_conquest_disc.material_override = dmat
+	_conquest_zone.add_child(_conquest_disc)
+
+
 func _build_match_hud() -> void:
 	_hud_layer = CanvasLayer.new()
 	_hud_layer.layer = 5
@@ -162,6 +208,7 @@ func _on_phase_changed(new_phase: String) -> void:
 			_slow_mo_left = 0.0
 			Engine.time_scale = 1.0
 			_koth_zone.visible = false
+			_conquest_zone.visible = false
 			reset_arena_entities()
 			_clear_tanks()
 			_hud_layer.visible = false
@@ -176,6 +223,7 @@ func _on_phase_changed(new_phase: String) -> void:
 			_hud_layer.visible = true
 			if _arena.current_map_id != GameManager.map_id:
 				_arena.rebuild_map(GameManager.map_id)
+			_sync_arena_bounds()
 			reset_arena_entities()
 			if _active_tanks.size() != GameManager.players.size():
 				_spawn_all_tanks()
@@ -186,6 +234,9 @@ func _on_phase_changed(new_phase: String) -> void:
 			_koth_tick_accum = 0.0
 			_koth_zone.visible = (GameManager.match_mode == GameManager.MatchMode.KING_OF_THE_HILL)
 			_koth_zone.position = _koth_points[_koth_idx]
+			_conquest_zone.visible = (GameManager.match_mode == GameManager.MatchMode.CONQUEST)
+			GameManager.conquest_ring_pos = Vector3(_arena.arena_half_w * 0.52, 0.0, 0.0)
+			_conquest_zone.position = GameManager.conquest_ring_pos
 			_scoreboard.update_objective_readout("GET READY")
 
 		"playing":
@@ -204,6 +255,7 @@ func _on_phase_changed(new_phase: String) -> void:
 			_slow_mo_left = 0.0
 			Engine.time_scale = 1.0
 			_koth_zone.visible = false
+			_conquest_zone.visible = false
 			NetworkManager.clear_radar_watchers()
 
 
@@ -221,9 +273,21 @@ func reset_arena_entities() -> void:
 	_arena.reset_destructibles()
 
 
+func _sync_arena_bounds() -> void:
+	if _arena == null:
+		return
+	var half := Vector2(_arena.arena_half_w, _arena.arena_half_d)
+	if _camera != null:
+		_camera.arena_half_extents = half
+		_camera.max_distance = clampf(maxf(half.x * 2.25, half.y * 2.85), 58.0, 102.0)
+	if _scoreboard != null:
+		_scoreboard.set_minimap_bounds(half)
+
+
 func _on_config_changed() -> void:
 	if _arena != null and _arena.current_map_id != GameManager.map_id:
 		_arena.rebuild_map(GameManager.map_id)
+		_sync_arena_bounds()
 		if GameManager.phase != GameManager.Phase.LOBBY:
 			_reset_all_tanks_positions()
 
@@ -250,36 +314,23 @@ func _spawn_all_tanks() -> void:
 	_camera.set_tracked_tanks(_active_tanks)
 
 
-func _reset_all_tanks_positions() -> void:
-	for t in _active_tanks:
-		if is_instance_valid(t):
-			var sp_idx := (t.player_id - 1) % maxi(1, _arena.spawn_points.size())
-			t.reset_for_round(_arena.spawn_points[sp_idx])
-	_camera.set_tracked_tanks(_active_tanks)
-
-
-func _spawn_tank_for_player(pid: int) -> void:
-	if not GameManager.players.has(pid):
-		return
-	var s: Dictionary = GameManager.players[pid]
-	var sp_idx := (pid - 1) % maxi(1, _arena.spawn_points.size())
-	var xform: Transform3D = _arena.spawn_points[sp_idx]
-	var tank := TANK_BASE_SCENE.instantiate() as TankController
-	_tanks_root.add_child(tank)
-	tank.setup(pid, s.tank, Color(s.color), xform, bool(s.get("is_local", false)), bool(s.get("is_ai", false)))
-	tank.tank_killed.connect(_on_tank_killed)
-	_active_tanks.append(tank)
-
-
-func get_safe_spawn_transform(player_id: int) -> Transform3D:
-	if _arena.spawn_points.is_empty():
+func _get_spawn_for_player(pid: int, avoid_enemies: bool = false) -> Transform3D:
+	var pool: Array[Transform3D] = _arena.spawn_points
+	if GameManager.is_team_mode() and GameManager.players.has(pid):
+		var tid: int = int(GameManager.players[pid].get("team_id", 0))
+		var tpool := _arena.get_team_spawn_points(tid)
+		if not tpool.is_empty():
+			pool = tpool
+	if pool.is_empty():
 		return Transform3D.IDENTITY
-	var best_xf := _arena.spawn_points[(player_id - 1) % _arena.spawn_points.size()]
+	if not avoid_enemies:
+		return pool[(pid - 1) % pool.size()]
+	var best_xf: Transform3D = pool[0]
 	var best_dist := -1.0
-	for xf in _arena.spawn_points:
+	for xf in pool:
 		var min_d := 999.0
 		for t in _active_tanks:
-			if is_instance_valid(t) and t.player_id != player_id and t.is_alive():
+			if is_instance_valid(t) and t.player_id != pid and t.is_alive() and not GameManager.is_friendly(pid, t.player_id):
 				var d := Vector2(t.global_position.x - xf.origin.x, t.global_position.z - xf.origin.z).length()
 				min_d = minf(min_d, d)
 		if min_d > best_dist:
@@ -288,8 +339,44 @@ func get_safe_spawn_transform(player_id: int) -> Transform3D:
 	return best_xf
 
 
+func _reset_all_tanks_positions() -> void:
+	for t in _active_tanks:
+		if is_instance_valid(t):
+			t.reset_for_round(_get_spawn_for_player(t.player_id, false))
+	_camera.set_tracked_tanks(_active_tanks)
+
+
+func _spawn_tank_for_player(pid: int) -> void:
+	if not GameManager.players.has(pid):
+		return
+	var s: Dictionary = GameManager.players[pid]
+	var xform: Transform3D = _get_spawn_for_player(pid, false)
+	var tank := TANK_BASE_SCENE.instantiate() as TankController
+	_tanks_root.add_child(tank)
+	tank.setup(pid, s.tank, GameManager.get_player_color(pid), xform, bool(s.get("is_local", false)), bool(s.get("is_ai", false)))
+	tank.tank_killed.connect(_on_tank_killed)
+	_active_tanks.append(tank)
+
+
+func get_safe_spawn_transform(player_id: int) -> Transform3D:
+	return _get_spawn_for_player(player_id, true)
+
+
 func _on_tank_killed(_victim_id: int, _killer_id: int) -> void:
 	if GameManager.phase != GameManager.Phase.PLAYING:
+		return
+	if GameManager.match_mode == GameManager.MatchMode.TDM:
+		for tid in range(GameManager.active_team_count()):
+			if int(GameManager.team_scores[tid]) >= GameManager.target_score:
+				_slow_mo_left = SLOW_MO_DURATION
+				Engine.time_scale = 0.35
+				var mems := GameManager.get_team_member_ids(tid)
+				var rep_id := mems[0] if not mems.is_empty() else -1
+				GameManager.finish_round(rep_id, "TEAM %s WINS TDM!" % GameManager.get_team_name(tid))
+				return
+		return
+	if GameManager.match_mode == GameManager.MatchMode.CONQUEST:
+		_check_conquest_defenders_win()
 		return
 	if GameManager.match_mode == GameManager.MatchMode.ZOMBIES:
 		var alive_cnt := 0
@@ -340,6 +427,10 @@ func _process(delta: float) -> void:
 					GameManager.finish_round(-1, "TIME UP!")
 			elif GameManager.match_mode == GameManager.MatchMode.KING_OF_THE_HILL:
 				_process_koth(delta)
+			elif GameManager.match_mode == GameManager.MatchMode.TDM:
+				_scoreboard.update_objective_readout("TO %d KOs" % GameManager.target_score)
+			elif GameManager.match_mode == GameManager.MatchMode.CONQUEST:
+				_process_conquest(delta)
 			elif GameManager.match_mode == GameManager.MatchMode.ZOMBIES:
 				if GameManager.zombie_buy_phase:
 					_scoreboard.update_objective_readout("BUY %ds" % maxi(1, int(ceilf(GameManager.zombie_buy_timer))))
@@ -402,6 +493,83 @@ func _process_koth(delta: float) -> void:
 		_koth_tick_accum = 0.0
 
 	_scoreboard.update_objective_readout("ZONE %ds" % maxi(1, int(ceilf(_koth_rotate_timer))))
+
+
+func _check_conquest_defenders_win() -> void:
+	if GameManager.conquest_tickets > 0:
+		return
+	var atk_alive := 0
+	for t in _active_tanks:
+		if is_instance_valid(t) and t.is_alive() and GameManager.players.has(t.player_id):
+			if int(GameManager.players[t.player_id].get("team_id", 0)) == GameManager.conquest_attack_team:
+				atk_alive += 1
+	if atk_alive == 0:
+		var def_mems := GameManager.get_team_member_ids(GameManager.conquest_defend_team)
+		var rep := def_mems[0] if not def_mems.is_empty() else -1
+		_slow_mo_left = SLOW_MO_DURATION
+		Engine.time_scale = 0.35
+		GameManager.finish_round(rep, "DEFENDERS (%s) HOLD THE RING!" % GameManager.get_team_name(GameManager.conquest_defend_team))
+
+
+func _process_conquest(delta: float) -> void:
+	var atk_in := 0
+	var def_in := 0
+	var rp := GameManager.conquest_ring_pos
+	for t in _active_tanks:
+		if not is_instance_valid(t) or not t.is_alive() or not GameManager.players.has(t.player_id):
+			continue
+		var d2 := Vector2(t.global_position.x - rp.x, t.global_position.z - rp.z).length()
+		if d2 <= GameManager.conquest_ring_radius:
+			var tid: int = int(GameManager.players[t.player_id].get("team_id", 0))
+			if tid == GameManager.conquest_attack_team:
+				atk_in += 1
+			elif tid == GameManager.conquest_defend_team:
+				def_in += 1
+
+	var rmat := _conquest_ring.material_override as StandardMaterial3D
+	var dmat := _conquest_disc.material_override as StandardMaterial3D
+	if atk_in > 0 and def_in == 0:
+		GameManager.conquest_ring_status = "CAPTURING"
+		var rate := 10.5 + float(atk_in - 1) * 3.5
+		GameManager.conquest_ring_progress = minf(100.0, GameManager.conquest_ring_progress + rate * delta)
+		if GameManager.conquest_ring_progress >= 66.0:
+			GameManager.conquest_ring_checkpoint = 66.0
+		elif GameManager.conquest_ring_progress >= 33.0:
+			GameManager.conquest_ring_checkpoint = maxf(GameManager.conquest_ring_checkpoint, 33.0)
+		var acol := GameManager.get_team_color(GameManager.conquest_attack_team)
+		rmat.albedo_color = acol
+		rmat.emission = acol
+		dmat.albedo_color = Color(acol.r, acol.g, acol.b, 0.28)
+		if GameManager.conquest_ring_progress >= 100.0:
+			var atk_mems := GameManager.get_team_member_ids(GameManager.conquest_attack_team)
+			var rep := atk_mems[0] if not atk_mems.is_empty() else -1
+			_slow_mo_left = SLOW_MO_DURATION
+			Engine.time_scale = 0.35
+			GameManager.finish_round(rep, "ATTACKERS (%s) CAPTURE THE RING!" % GameManager.get_team_name(GameManager.conquest_attack_team))
+			return
+	elif atk_in > 0 and def_in > 0:
+		GameManager.conquest_ring_status = "CONTESTED"
+		var flash := Color.WHITE if (int(Time.get_ticks_msec() / 160) % 2 == 0) else Color("#ef4444")
+		rmat.albedo_color = flash
+		rmat.emission = flash
+		dmat.albedo_color = Color(flash.r, flash.g, flash.b, 0.24)
+	else:
+		if GameManager.conquest_ring_progress > GameManager.conquest_ring_checkpoint:
+			GameManager.conquest_ring_status = "DECAYING"
+			GameManager.conquest_ring_progress = maxf(GameManager.conquest_ring_checkpoint, GameManager.conquest_ring_progress - 5.0 * delta)
+		else:
+			GameManager.conquest_ring_status = "DEFENDING"
+		var dcol := GameManager.get_team_color(GameManager.conquest_defend_team)
+		rmat.albedo_color = dcol
+		rmat.emission = dcol
+		dmat.albedo_color = Color(dcol.r, dcol.g, dcol.b, 0.20)
+
+	_check_conquest_defenders_win()
+	_conquest_hud_accum += delta
+	if _conquest_hud_accum >= 0.15:
+		_conquest_hud_accum = 0.0
+		GameManager.stats_updated.emit()
+	_scoreboard.update_objective_readout("RING %d%%" % int(roundf(GameManager.conquest_ring_progress)))
 
 
 func _spawn_arena_pickups() -> void:
