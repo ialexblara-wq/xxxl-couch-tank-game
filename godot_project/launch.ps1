@@ -156,7 +156,13 @@ if ($NeedsImport) {
     Write-Host ""
     Write-Host "First-time setup / new update detected!" -ForegroundColor Yellow
     Write-Host "Auto-importing 3D models, textures, and scripts (takes ~30-60s once)..." -ForegroundColor Cyan
-    & $GodotConsole --headless --path $ProjDir --import --quit 2>&1 | Tee-Object -FilePath $LogFile | ForEach-Object {
+    $ActiveLog = $LogFile
+    try {
+        [System.IO.File]::Open($LogFile, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite).Close()
+    } catch {
+        $ActiveLog = Join-Path $env:TEMP ("tank_game_import_" + (Get-Date -Format "HHmmss") + ".log")
+    }
+    & $GodotConsole --headless --path $ProjDir --import --quit 2>&1 | Tee-Object -FilePath $ActiveLog | ForEach-Object {
         $line = "$_"
         if ($line -match "reimport \| Started|DONE\] reimport|first_scan_filesystem|ERROR:|SCRIPT ERROR:") {
             Write-Host "  $line" -ForegroundColor DarkGray
@@ -165,7 +171,7 @@ if ($NeedsImport) {
     $importExit = $LASTEXITCODE
     if ($importExit -ne 0) {
         Write-Host ""
-        Write-Host "[WARNING] Import returned exit code $importExit. Check log: $LogFile" -ForegroundColor Yellow
+        Write-Host "[WARNING] Import returned exit code $importExit. Check log: $ActiveLog" -ForegroundColor Yellow
     } else {
         New-Item -ItemType Directory -Force -Path $DotGodot | Out-Null
         Set-Content -Path $StampFile -Value $CurrentStamp -Encoding ASCII -NoNewline

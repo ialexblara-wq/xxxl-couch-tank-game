@@ -272,7 +272,9 @@ static func _cowboy_high_noon_duel(tank: TankController, aim: Vector3, root: Nod
 	enemies.sort_custom(func(a: TankController, b: TankController) -> bool:
 		return a.global_position.distance_squared_to(tank.global_position) < b.global_position.distance_squared_to(tank.global_position)
 	)
-	var targets := enemies.slice(0, mini(5, enemies.size()))
+	var targets: Array[TankController] = []
+	for k in range(mini(5, enemies.size())):
+		targets.append(enemies[k])
 	var reticles: Array[Node3D] = []
 	for e in targets:
 		# Crisp target-circle reticle around each locked enemy for 1.0s + phone alert!
@@ -1387,7 +1389,9 @@ static func _gepard_radar_barrage(tank: TankController, aim: Vector3, root: Node
 	enemies.sort_custom(func(a: TankController, b: TankController) -> bool:
 		return a.global_position.distance_squared_to(tank.global_position) < b.global_position.distance_squared_to(tank.global_position)
 	)
-	var targets := enemies.slice(0, mini(2, enemies.size()))
+	var targets: Array[TankController] = []
+	for k in range(mini(2, enemies.size())):
+		targets.append(enemies[k])
 	for t_en in targets:
 		NetworkManager.send_phone_fx(t_en.player_id, "marked", 950, "RADAR LOCK!")
 
@@ -1400,9 +1404,9 @@ static func _gepard_radar_barrage(tank: TankController, aim: Vector3, root: Node
 				return
 			var shot_dir := dir.rotated(Vector3.UP, deg_to_rad(randf_range(-4.5, 4.5)))
 			if not targets.is_empty():
-				var t_pick := targets[i % targets.size()]
+				var t_pick: TankController = targets[i % targets.size()]
 				if is_instance_valid(t_pick) and t_pick.is_alive():
-					var td := t_pick.global_position - tank.global_position
+					var td: Vector3 = t_pick.global_position - tank.global_position
 					td.y = 0.0
 					if td.length_squared() > 0.04:
 						shot_dir = td.normalized().rotated(Vector3.UP, deg_to_rad(randf_range(-3.0, 3.0)))
@@ -1447,9 +1451,9 @@ static func _gepard_skyfall_aa_storm(tank: TankController, aim: Vector3, root: N
 				return
 			var shot_dir := tank._aim_dir.rotated(Vector3.UP, deg_to_rad(randf_range(-10.0, 10.0)))
 			if not marked.is_empty():
-				var en := marked[i % marked.size()]
+				var en: TankController = marked[i % marked.size()]
 				if is_instance_valid(en) and en.is_alive():
-					var td := en.global_position - tank.global_position
+					var td: Vector3 = en.global_position - tank.global_position
 					td.y = 0.0
 					if td.length_squared() > 0.04:
 						shot_dir = td.normalized().rotated(Vector3.UP, deg_to_rad(randf_range(-5.5, 5.5)))
@@ -1462,9 +1466,9 @@ static func _gepard_skyfall_aa_storm(tank: TankController, aim: Vector3, root: N
 				_eject_brass_casing(fx_root, tank.global_position + Vector3(0.0, 1.08, 0.0), shot_dir)
 				tank.play_caster_sfx("revolver_fan", -2.2, randf_range(1.12, 1.38))
 			if i % 4 == 0 and not marked.is_empty():
-				var tgt := marked[i % marked.size()]
+				var tgt: TankController = marked[i % marked.size()]
 				if is_instance_valid(tgt) and tgt.is_alive():
-					var burst_p := tgt.global_position + Vector3(randf_range(-1.8, 1.8), 0.75, randf_range(-1.8, 1.8))
+					var burst_p: Vector3 = tgt.global_position + Vector3(randf_range(-1.8, 1.8), 0.75, randf_range(-1.8, 1.8))
 					ExplosionFactory.explode(burst_p, 2.8, 1.15, 6.0, pid, Color("#fbbf24"), 0.85, 0.45, false)
 			tank.kick_recoil(0.42)
 		)
