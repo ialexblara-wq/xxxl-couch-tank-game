@@ -80,13 +80,14 @@
     width: 170px; touch-action: auto; user-select: text; -webkit-user-select: text;
   }
   #tank-grid {
-    flex: 1; display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px;
-    min-height: 0;
+    flex: 1; display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px;
+    min-height: 0; overflow-y: auto;
   }
   .tank-card {
-    border: 2px solid rgba(255,255,255,0.12); border-radius: 12px;
-    background: rgba(25,34,48,0.88); padding: 8px;
+    border: 2px solid rgba(255,255,255,0.14); border-radius: 12px;
+    background: rgba(25,34,48,0.90); padding: 8px; color: var(--text);
     display: flex; flex-direction: column; justify-content: space-between;
+    text-align: left;
     cursor: pointer; transition: transform 0.08s ease, border-color 0.1s ease;
   }
   .tank-card.selected {
@@ -94,7 +95,7 @@
     box-shadow: 0 0 0 2px rgba(250,204,21,0.35), 0 8px 18px rgba(0,0,0,0.35);
     transform: translateY(-1px);
   }
-  .tank-name { font-size: 14px; font-weight: 900; letter-spacing: 0.4px; }
+  .tank-name { font-size: 14px; font-weight: 900; letter-spacing: 0.4px; color: #fb923c; }
   .tank-role { font-size: 10px; color: var(--muted); font-weight: 700; text-transform: uppercase; }
   .tank-swatch { height: 7px; border-radius: 99px; margin-bottom: 4px; }
   .tank-meta { font-size: 10px; color: #c7d4e5; font-weight: 600; }

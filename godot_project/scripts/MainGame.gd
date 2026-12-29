@@ -15,6 +15,7 @@ const SLOW_MO_DURATION := 1.2
 var _arena: ArenaBuilder
 var _camera: DynamicCamera
 var _lobby: LobbyUI
+var _home: HomeScreenUI
 var _scoreboard: ScoreboardUI
 var _zombie_mgr: ZombieManager
 var _hud_layer: CanvasLayer
@@ -79,7 +80,31 @@ func _ready() -> void:
 	_lobby.add_pc_player_requested.connect(func(): GameManager.add_local_player("cowboy"))
 	_lobby.add_ai_player_requested.connect(func(): GameManager.add_ai_player())
 	_lobby.remove_ai_player_requested.connect(func(): GameManager.remove_last_ai_player())
+	_lobby.home_requested.connect(func():
+		_lobby.set_lobby_active(false)
+		_home.set_home_active(true)
+	)
+	_lobby.set_lobby_active(false)
 	add_child(_lobby)
+
+	_home = HomeScreenUI.new()
+	_home.name = "HomeScreenUI"
+	_home.play_requested.connect(func():
+		_home.set_home_active(false)
+		_lobby.set_lobby_active(true)
+	)
+	_home.quick_play_requested.connect(func():
+		_home.set_home_active(false)
+		if GameManager.players.is_empty():
+			GameManager.add_local_player("titan")
+			GameManager.add_ai_player()
+			GameManager.add_ai_player()
+			GameManager.add_ai_player()
+		_lobby.set_lobby_active(true)
+		GameManager.start_match()
+	)
+	_home.set_home_active(true)
+	add_child(_home)
 
 	GameManager.match_phase_changed.connect(_on_phase_changed)
 	GameManager.match_config_changed.connect(_on_config_changed)
@@ -221,6 +246,8 @@ func _on_phase_changed(new_phase: String) -> void:
 			_slow_mo_left = 0.0
 			Engine.time_scale = 1.0
 			_lobby.set_lobby_active(false)
+			if _home != null:
+				_home.set_home_active(false)
 			_hud_layer.visible = true
 			if _arena.current_map_id != GameManager.map_id:
 				_arena.rebuild_map(GameManager.map_id)

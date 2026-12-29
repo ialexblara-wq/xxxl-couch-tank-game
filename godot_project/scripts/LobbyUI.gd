@@ -11,6 +11,7 @@ signal start_match_requested
 signal add_pc_player_requested
 signal add_ai_player_requested
 signal remove_ai_player_requested
+signal home_requested
 
 const TARGET_PREVIEW_WIDTH := 1.45
 
@@ -107,6 +108,11 @@ func _build_ui() -> void:
 	var audio_box := HBoxContainer.new()
 	audio_box.add_theme_constant_override("separation", 8)
 	hdr.add_child(audio_box)
+
+	var home_btn := _make_pill("⌂ HOME", false, Color("#fb923c"))
+	home_btn.custom_minimum_size = Vector2(0, 38)
+	home_btn.pressed.connect(func(): home_requested.emit())
+	audio_box.add_child(home_btn)
 
 	_split_sfx_btn = _make_pill("PHONE FIRE SFX", GraphicsSettings.split_phone_sfx, Color("#22c55e"))
 	_split_sfx_btn.custom_minimum_size = Vector2(0, 38)
@@ -777,6 +783,7 @@ func _create_turntable_card(pid: int, col: Color) -> Dictionary:
 	tank_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tank_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	tank_lbl.add_theme_font_size_override("font_size", 16)
+	tank_lbl.add_theme_color_override("font_color", Color("#fb923c"))
 	cyc.add_child(tank_lbl)
 
 	var next_b := Button.new()
