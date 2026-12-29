@@ -21,6 +21,7 @@ var _ws_pending: Array[Dictionary] = []
 var _ws_clients: Array[Dictionary] = []
 
 var _cached_html := PackedByteArray()
+var _html_loaded := false
 var _push_accum := 0.0
 var _radar_accum := 0.0
 var _radar_watchers: Dictionary = {} # player_id -> bool
@@ -73,13 +74,26 @@ func detect_lan_ip() -> String:
 
 
 func _load_controller_html() -> void:
-	if FileAccess.file_exists(CONTROLLER_PATH):
-		var f := FileAccess.open(CONTROLLER_PATH, FileAccess.READ)
-		if f != null:
-			_cached_html = f.get_buffer(f.get_length())
-			f.close()
-			return
-	_cached_html = "<h1>Missing res://web/controller.html</h1>".to_utf8_buffer()
+	var exe_dir := OS.get_executable_path().get_base_dir()
+	var candidates: Array[String] = [
+		CONTROLLER_PATH,
+		ProjectSettings.globalize_path(CONTROLLER_PATH),
+		exe_dir.path_join("web/controller.html"),
+		exe_dir.path_join("godot_project/web/controller.html"),
+		exe_dir.path_join("controller.html"),
+	]
+	for p in candidates:
+		if p != "" and FileAccess.file_exists(p):
+			var f := FileAccess.open(p, FileAccess.READ)
+			if f != null:
+				_cached_html = f.get_buffer(f.get_length())
+				f.close()
+				if _cached_html.size() > 64:
+					_html_loaded = true
+					print("[NetworkManager] Loaded controller.html from %s (%d bytes)" % [p, _cached_html.size()])
+					return
+	_html_loaded = false
+	_cached_html = "<h1>Missing res://web/controller.html</h1><p>Place controller.html inside godot_project/web/ and refresh.</p>".to_utf8_buffer()
 
 
 func _process(delta: float) -> void:
@@ -307,7 +321,8 @@ func _handle_http_request(tcp: StreamPeerTCP, req: String) -> void:
 		return
 	var path := req_parts[1].split("?")[0]
 	if path == "/" or path == "/index.html" or path == "/controller.html":
-		# Reload on disk change? Fast in-memory cached HTML for crisp LAN response
+		if not _html_loaded:
+			_load_controller_html()
 		_send_http_response(tcp, 200, "OK", "text/html; charset=utf-8", _cached_html)
 	elif path == "/api/roster":
 		var payload := JSON.stringify({"ws_port": WS_PORT, "roster": GameManager.get_roster_json()})

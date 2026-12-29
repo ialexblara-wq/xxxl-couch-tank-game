@@ -206,6 +206,7 @@ if ($NeedsImport) {
 
     $lastLineCount = 0
     $doneSeenAt = $null
+    $lastGrowthAt = Get-Date
     $forcedKill = $false
 
     while (-not $impProc.HasExited) {
@@ -226,6 +227,7 @@ if ($NeedsImport) {
                         }
                     }
                     $lastLineCount = $lines.Count
+                    $lastGrowthAt = Get-Date
                 }
                 if ($all -match "\[ DONE \] loading_editor_layout") {
                     if ($null -eq $doneSeenAt) {
@@ -236,6 +238,11 @@ if ($NeedsImport) {
                         $forcedKill = $true
                         break
                     }
+                } elseif ((Test-Path $ClassCache) -and (Test-Path $ImportedDir) -and (((Get-Date) - $lastGrowthAt).TotalSeconds -ge 20)) {
+                    Write-Host "  Import cache ready and idle for 20s - moving on to game launch..." -ForegroundColor Yellow
+                    Stop-Process -Id $impProc.Id -Force -ErrorAction SilentlyContinue
+                    $forcedKill = $true
+                    break
                 }
             } catch { }
         }

@@ -77,6 +77,12 @@ func set_tier(new_tier: int, persist: bool = true) -> void:
 	tier_changed.emit(current_tier)
 
 
+func _get_agx_tonemap_or_aces() -> int:
+	if ClassDB.class_has_integer_constant("Environment", "TONE_MAPPER_AGX"):
+		return ClassDB.class_get_integer_constant("Environment", "TONE_MAPPER_AGX")
+	return Environment.TONE_MAPPER_ACES
+
+
 func get_tier_label(tier: int = -1) -> String:
 	var t := current_tier if tier < 0 else clampi(tier, Tier.NO_LIGHTING, Tier.PC_KILLER)
 	return str(TIER_LABELS[t])
@@ -215,7 +221,7 @@ func get_tier_spec(tier: int) -> Dictionary:
 				"fog_enabled": true, "fog_density": 0.0018, "fog_begin": 48.0, "fog_end": 128.0, "fog_aerial": 0.12,
 				"vol_fog": true, "vol_fog_density": 0.0022, "vol_fog_length": 96.0, "vol_fog_aniso": 0.72, "vol_fog_ambient": 0.18,
 				"glow": true, "glow_intensity": 0.34, "glow_bloom": 0.11,
-				"tonemap": Environment.TONE_MAPPER_AGX, "tonemap_white": 4.6, "tonemap_exposure": 1.12,
+				"tonemap": _get_agx_tonemap_or_aces(), "tonemap_white": 4.6, "tonemap_exposure": 1.12,
 				"adjust": true, "contrast": 1.14, "saturation": 1.10,
 				"local_shadows_key": true, "local_shadows_all": true,
 				"refl_probe": true, "refl_live": true,
