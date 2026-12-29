@@ -1,6 +1,8 @@
-# Automatic Download-and-Play Launcher for XXXL Couch Tank Game (Windows)
+﻿# Automatic Download-and-Play Launcher for XXXL Couch Tank Game (Windows)
 # - Auto-finds Godot 4 (or auto-downloads official Godot 4.8-stable portable)
-# - Auto-imports assets whenever .godot/ is missing or assets/scripts changed
+# - Closes any stale copy of this game so ports 8080/8081 never collide
+# - Auto-imports 3D assets ONLY when .godot/ is missing or .glb / textures changed
+# - Uses Godot's native --log-file (no PowerShell pipe hangs!)
 # - Launches straight into the game with clear error reporting if anything fails
 
 $ErrorActionPreference = "Continue"
@@ -44,10 +46,8 @@ function Find-Godot {
     ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
 
     foreach ($r in $roots) {
-        # Shallow check in root
         Get-ChildItem -Path $r -Filter "Godot_v4*win64*.exe" -File -ErrorAction SilentlyContinue |
             ForEach-Object { $candidates.Add($_.FullName) }
-        # One-two levels deep inside Godot* subfolders
         Get-ChildItem -Path $r -Directory -Filter "*Godot*" -ErrorAction SilentlyContinue | ForEach-Object {
             Get-ChildItem -Path $_.FullName -Filter "Godot_v4*win64*.exe" -File -Recurse -ErrorAction SilentlyContinue |
                 ForEach-Object { $candidates.Add($_.FullName) }
@@ -57,7 +57,6 @@ function Find-Godot {
     $unique = $candidates | Select-Object -Unique
     if (-not $unique) { return $null }
 
-    # Prefer Godot 4.8+ first, then console vs gui based on switch
     $sorted = $unique | Sort-Object -Descending {
         $score = 0
         $n = Split-Path $_ -Leaf
@@ -105,23 +104,60 @@ function Download-Godot {
     return (Find-Godot)
 }
 
+function Stop-ExistingGameInstances {
+    $normProj = $ProjDir.TrimEnd('\').ToLowerInvariant()
+    try {
+        $existing = Get-CimInstance Win32_Process -Filter "Name LIKE 'Godot_v4%.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -and $_.CommandLine.ToLowerInvariant().Contains($normProj) }
+        foreach ($p in $existing) {
+            Write-Host "Closing already-running copy of the game (PID $($p.ProcessId))..." -ForegroundColor Yellow
+            Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+        }
+        if ($existing) {
+            Start-Sleep -Milliseconds 700
+        }
+    } catch { }
+}
+
 function Get-AssetStamp {
-    $files = Get-ChildItem -Path (Join-Path $ProjDir "assets"), (Join-Path $ProjDir "scripts"), (Join-Path $ProjDir "scenes") -File -Recurse -ErrorAction SilentlyContinue
-    $count = ($files | Measure-Object).Count
-    $latest = ($files | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1).LastWriteTimeUtc.Ticks
-    return "$count-$latest"
+    # ONLY hash real source assets (.glb, .gltf, and curated textures/).
+    # Ignore Godot-generated .import, .uid, and auto-extracted glTF sidecar images
+    # so importing never invalidates its own stamp and causes an infinite re-import loop!
+    $assetsDir = Join-Path $ProjDir "assets"
+    $texDir = Join-Path $assetsDir "textures"
+    $items = New-Object System.Collections.Generic.List[object]
+
+    if (Test-Path $assetsDir) {
+        Get-ChildItem -Path $assetsDir -File -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.Extension -in @(".glb", ".gltf") } |
+            ForEach-Object { $items.Add($_) }
+    }
+    if (Test-Path $texDir) {
+        Get-ChildItem -Path $texDir -File -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.Extension -in @(".png", ".jpg", ".jpeg", ".hdr", ".webp") } |
+            ForEach-Object { $items.Add($_) }
+    }
+
+    $count = $items.Count
+    $latest = 0
+    if ($count -gt 0) {
+        $latest = ($items | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1).LastWriteTimeUtc.Ticks
+    }
+    return "v2-$count-$latest"
 }
 
 Write-Host "============================================" -ForegroundColor Cyan
 Write-Host "  XXXL COUCH TANK GAME - AUTO LAUNCHER" -ForegroundColor White
 Write-Host "============================================" -ForegroundColor Cyan
 
-# Check project file exists
 if (-not (Test-Path (Join-Path $ProjDir "project.godot"))) {
     Write-Host "[ERROR] Missing project.godot in $ProjDir" -ForegroundColor Red
     Read-Host "Press Enter to exit"
     exit 1
 }
+
+# Close any leftover instance of THIS game (leaves Blender / other projects untouched!)
+Stop-ExistingGameInstances
 
 # Find Godot (or auto-download!)
 $GodotConsole = Find-Godot -PreferConsole
@@ -139,7 +175,7 @@ if (-not $GodotConsole) { $GodotConsole = $GodotGui }
 
 Write-Host "Using Godot: $GodotGui" -ForegroundColor Green
 
-# Check if first-time import (or asset update) is needed
+# Decide if first-time import (or real asset change) is actually needed
 $DotGodot = Join-Path $ProjDir ".godot"
 $ClassCache = Join-Path $DotGodot "global_script_class_cache.cfg"
 $ImportedDir = Join-Path $DotGodot "imported"
@@ -154,48 +190,49 @@ $NeedsImport = (-not (Test-Path $DotGodot)) -or (-not (Test-Path $ClassCache)) -
 
 if ($NeedsImport) {
     Write-Host ""
-    Write-Host "First-time setup / new update detected!" -ForegroundColor Yellow
-    Write-Host "Auto-importing 3D models, textures, and scripts (takes ~30-60s once)..." -ForegroundColor Cyan
+    Write-Host "First-time setup / new 3D assets detected!" -ForegroundColor Yellow
+    Write-Host "Importing models and textures (live progress below; happens once per update)..." -ForegroundColor Cyan
+
     $ActiveLog = $LogFile
     try {
+        Remove-Item -Force -ErrorAction SilentlyContinue $LogFile
         [System.IO.File]::Open($LogFile, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite).Close()
     } catch {
         $ActiveLog = Join-Path $env:TEMP ("tank_game_import_" + (Get-Date -Format "HHmmss") + ".log")
     }
-    & $GodotConsole --headless --path $ProjDir --import --quit 2>&1 | Tee-Object -FilePath $ActiveLog | ForEach-Object {
-        $line = "$_"
-        if ($line -match "reimport \| Started|DONE\] reimport|first_scan_filesystem|ERROR:|SCRIPT ERROR:") {
-            Write-Host "  $line" -ForegroundColor DarkGray
-        }
-    }
+
+    # Run directly with Godot's native --log-file (no PowerShell Tee-Object pipe hangs!)
+    & $GodotConsole --headless --path $ProjDir --log-file $ActiveLog --import --quit
     $importExit = $LASTEXITCODE
     if ($importExit -ne 0) {
         Write-Host ""
         Write-Host "[WARNING] Import returned exit code $importExit. Check log: $ActiveLog" -ForegroundColor Yellow
     } else {
+        # Compute and save stamp AFTER import finishes so it matches 100% next launch!
+        $PostStamp = Get-AssetStamp
         New-Item -ItemType Directory -Force -Path $DotGodot | Out-Null
-        Set-Content -Path $StampFile -Value $CurrentStamp -Encoding ASCII -NoNewline
+        Set-Content -Path $StampFile -Value $PostStamp -Encoding ASCII -NoNewline
         Write-Host "Import complete!" -ForegroundColor Green
     }
+} else {
+    Write-Host "Assets up to date — skipping import!" -ForegroundColor DarkGreen
 }
 
 # Launch the game!
 Write-Host ""
 Write-Host "Starting game..." -ForegroundColor Green
-$startTime = Get-Date
 $proc = Start-Process -FilePath $GodotGui -ArgumentList @("--path", "`"$ProjDir`"") -PassThru
 
-# Give it a few seconds to verify it didn't instantly crash
 Start-Sleep -Seconds 3
 if ($proc.HasExited -and $proc.ExitCode -ne 0) {
     Write-Host ""
     Write-Host "[ERROR] Game exited immediately (code $($proc.ExitCode))." -ForegroundColor Red
     Write-Host "Re-running with console output so you can see the error:" -ForegroundColor Yellow
-    & $GodotConsole --path $ProjDir 2>&1 | Tee-Object -FilePath $LogFile
+    & $GodotConsole --path $ProjDir --log-file $LogFile
     Read-Host "Press Enter to exit"
     exit 1
 }
 
 Write-Host "Game launched! You can close this window anytime." -ForegroundColor Cyan
-Start-Sleep -Seconds 2
+Start-Sleep -Seconds 1
 exit 0
