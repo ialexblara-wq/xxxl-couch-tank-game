@@ -201,8 +201,14 @@ if ($NeedsImport) {
         $ActiveLog = Join-Path $env:TEMP ("tank_game_import_" + (Get-Date -Format "HHmmss") + ".log")
     }
 
-    # Run directly with Godot's native --log-file (no PowerShell Tee-Object pipe hangs!)
-    & $GodotConsole --headless --path $ProjDir --log-file $ActiveLog --import --quit
+    # Self-heal if a previous import was interrupted and left a half-written .godot cache
+    if ((Test-Path $DotGodot) -and (-not (Test-Path $ClassCache))) {
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $DotGodot
+    }
+
+    # IMPORTANT: Do NOT pass --quit alongside --import (known Godot 4.x hang/crash in loading_editor_layout!).
+    # --import already exits automatically when import completes.
+    & $GodotConsole --headless --path $ProjDir --log-file $ActiveLog --import
     $importExit = $LASTEXITCODE
     if ($importExit -ne 0) {
         Write-Host ""

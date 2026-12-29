@@ -47,7 +47,7 @@ environment/defaults/default_clear_color=Color(0.08, 0.095, 0.12, 1)
 
 scene={
 "animation/import": false,
-"gltf/embedded_image_handling": 3,
+"gltf/embedded_image_handling": 1,
 "meshes/create_shadow_meshes": false,
 "meshes/generate_lods": false
 }
