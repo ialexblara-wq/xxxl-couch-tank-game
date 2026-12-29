@@ -1,9 +1,10 @@
 # Automatic Download-and-Play Launcher for XXXL Couch Tank Game (Windows)
-# - Auto-finds Godot 4 (or auto-downloads official Godot 4.8-stable portable)
+# Pure 7-bit ASCII so PowerShell 5.1 (CP1252) and PowerShell 7+ both parse identically.
+# - Auto-finds Godot 4.8 (or auto-downloads portable Godot 4.8-stable)
 # - Closes any stale copy of this game so ports 8080/8081 never collide
 # - Auto-imports 3D assets ONLY when .godot/ is missing or .glb / textures changed
-# - Uses Godot's native --log-file (no PowerShell pipe hangs!)
-# - Launches straight into the game with clear error reporting if anything fails
+# - Guards against Godot 4.8 --headless --import teardown hang after [ DONE ] loading_editor_layout
+# - Always logs startup to last_run.log and displays any error clearly instead of closing silently
 
 $ErrorActionPreference = "Continue"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -11,6 +12,7 @@ $ProjDir = $ScriptDir
 $RepoRoot = Split-Path -Parent $ProjDir
 $EngineCache = Join-Path $RepoRoot ".godot_engine"
 $LogFile = Join-Path $ProjDir "last_launch.log"
+$RunLog = Join-Path $ProjDir "last_run.log"
 
 $Host.UI.RawUI.WindowTitle = "XXXL Couch Tank Game - Launcher"
 
@@ -19,13 +21,11 @@ function Find-Godot {
 
     $candidates = New-Object System.Collections.Generic.List[string]
 
-    # 1. Local auto-downloaded portable Godot
     if (Test-Path $EngineCache) {
         Get-ChildItem -Path $EngineCache -Filter "Godot_v4*win64*.exe" -Recurse -ErrorAction SilentlyContinue |
             ForEach-Object { $candidates.Add($_.FullName) }
     }
 
-    # 2. PATH
     foreach ($cmdName in @("godot4", "godot")) {
         $cmd = Get-Command $cmdName -ErrorAction SilentlyContinue
         if ($cmd -and $cmd.Source -and (Test-Path $cmd.Source)) {
@@ -33,7 +33,6 @@ function Find-Godot {
         }
     }
 
-    # 3. Common user folders (fast targeted search)
     $roots = @(
         $RepoRoot,
         (Split-Path -Parent $RepoRoot),
@@ -114,15 +113,12 @@ function Stop-ExistingGameInstances {
             Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
         }
         if ($existing) {
-            Start-Sleep -Milliseconds 700
+            Start-Sleep -Milliseconds 800
         }
     } catch { }
 }
 
 function Get-AssetStamp {
-    # ONLY hash real source assets (.glb, .gltf, and curated textures/).
-    # Ignore Godot-generated .import, .uid, and auto-extracted glTF sidecar images
-    # so importing never invalidates its own stamp and causes an infinite re-import loop!
     $assetsDir = Join-Path $ProjDir "assets"
     $texDir = Join-Path $assetsDir "textures"
     $items = New-Object System.Collections.Generic.List[object]
@@ -156,10 +152,8 @@ if (-not (Test-Path (Join-Path $ProjDir "project.godot"))) {
     exit 1
 }
 
-# Close any leftover instance of THIS game (leaves Blender / other projects untouched!)
 Stop-ExistingGameInstances
 
-# Find Godot (or auto-download!)
 $GodotConsole = Find-Godot -PreferConsole
 $GodotGui = Find-Godot
 if (-not $GodotGui) {
@@ -175,7 +169,6 @@ if (-not $GodotConsole) { $GodotConsole = $GodotGui }
 
 Write-Host "Using Godot: $GodotGui" -ForegroundColor Green
 
-# Decide if first-time import (or real asset change) is actually needed
 $DotGodot = Join-Path $ProjDir ".godot"
 $ClassCache = Join-Path $DotGodot "global_script_class_cache.cfg"
 $ImportedDir = Join-Path $DotGodot "imported"
@@ -190,8 +183,8 @@ $NeedsImport = (-not (Test-Path $DotGodot)) -or (-not (Test-Path $ClassCache)) -
 
 if ($NeedsImport) {
     Write-Host ""
-    Write-Host "First-time setup / new 3D assets detected!" -ForegroundColor Yellow
-    Write-Host "Importing models and textures (live progress below; happens once per update)..." -ForegroundColor Cyan
+    Write-Host "[STEP 1/2] First-time setup / new 3D assets detected!" -ForegroundColor Yellow
+    Write-Host "Importing models and textures (happens once per update)..." -ForegroundColor Cyan
 
     $ActiveLog = $LogFile
     try {
@@ -201,63 +194,108 @@ if ($NeedsImport) {
         $ActiveLog = Join-Path $env:TEMP ("tank_game_import_" + (Get-Date -Format "HHmmss") + ".log")
     }
 
-    # Self-heal if a previous import was interrupted and left a half-written .godot cache
     if ((Test-Path $DotGodot) -and (-not (Test-Path $ClassCache))) {
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $DotGodot
     }
 
-    # IMPORTANT: Do NOT pass --quit alongside --import (known Godot 4.x hang/crash in loading_editor_layout!).
-    # --import already exits automatically when import completes.
-    & $GodotConsole --headless --path $ProjDir --log-file $ActiveLog --import
-    $importExit = $LASTEXITCODE
-    if ($importExit -ne 0) {
-        Write-Host ""
-        Write-Host "[WARNING] Import returned exit code $importExit. Check log: $ActiveLog" -ForegroundColor Yellow
-    } else {
-        # Compute and save stamp AFTER import finishes so it matches 100% next launch!
+    # Launch headless import in its own process and monitor the log file directly.
+    # Fixes Godot 4.8 teardown hang where --import finishes ([ DONE ] loading_editor_layout)
+    # and stalls forever before returning control to PowerShell.
+    $impArgs = @("--headless", "--path", "`"$ProjDir`"", "--log-file", "`"$ActiveLog`"", "--import")
+    $impProc = Start-Process -FilePath $GodotConsole -ArgumentList $impArgs -PassThru -WindowStyle Hidden
+
+    $lastLineCount = 0
+    $doneSeenAt = $null
+    $forcedKill = $false
+
+    while (-not $impProc.HasExited) {
+        Start-Sleep -Seconds 1
+        if (Test-Path $ActiveLog) {
+            try {
+                $fs = [System.IO.File]::Open($ActiveLog, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+                $sr = New-Object System.IO.StreamReader($fs)
+                $all = $sr.ReadToEnd()
+                $sr.Close()
+                $fs.Close()
+                $lines = $all -split "`r?`n"
+                if ($lines.Count -gt $lastLineCount) {
+                    for ($i = $lastLineCount; $i -lt $lines.Count; $i++) {
+                        $ln = $lines[$i]
+                        if ($ln -match "reimport \| Started|DONE\] reimport|first_scan_filesystem|loading_editor_layout|ERROR:|SCRIPT ERROR:") {
+                            Write-Host "  $ln" -ForegroundColor DarkGray
+                        }
+                    }
+                    $lastLineCount = $lines.Count
+                }
+                if ($all -match "\[ DONE \] loading_editor_layout") {
+                    if ($null -eq $doneSeenAt) {
+                        $doneSeenAt = Get-Date
+                    } elseif (((Get-Date) - $doneSeenAt).TotalSeconds -ge 6) {
+                        Write-Host "  Import finished (closing hung Godot teardown process)..." -ForegroundColor Yellow
+                        Stop-Process -Id $impProc.Id -Force -ErrorAction SilentlyContinue
+                        $forcedKill = $true
+                        break
+                    }
+                }
+            } catch { }
+        }
+    }
+
+    $importOk = $forcedKill -or ($impProc.ExitCode -eq 0) -or ((Test-Path $ClassCache) -and (Test-Path $ImportedDir))
+    if ($importOk) {
         $PostStamp = Get-AssetStamp
         New-Item -ItemType Directory -Force -Path $DotGodot | Out-Null
         Set-Content -Path $StampFile -Value $PostStamp -Encoding ASCII -NoNewline
-        Write-Host "Import complete!" -ForegroundColor Green
+        Write-Host "[STEP 1/2] Import complete! (exit=$($impProc.ExitCode), forced=$forcedKill)" -ForegroundColor Green
+    } else {
+        Write-Host ""
+        Write-Host "[WARNING] Import exited with code $($impProc.ExitCode). Tail of log ($ActiveLog):" -ForegroundColor Yellow
+        if (Test-Path $ActiveLog) { Get-Content $ActiveLog -Tail 30 }
+        Read-Host "Press Enter to try launching anyway"
     }
 } else {
     Write-Host "Assets up to date - skipping import!" -ForegroundColor DarkGreen
 }
 
-# Launch the game!
 Write-Host ""
-Write-Host "Starting game..." -ForegroundColor Green
-$RunLog = Join-Path $ProjDir "last_run.log"
+Write-Host "[STEP 2/2] Starting game..." -ForegroundColor Green
 Remove-Item -Force -ErrorAction SilentlyContinue $RunLog
 $proc = Start-Process -FilePath $GodotGui -ArgumentList @("--path", "`"$ProjDir`"", "--log-file", "`"$RunLog`"") -PassThru
 
-Start-Sleep -Seconds 4
-if ($proc.HasExited -and $proc.ExitCode -ne 0) {
+Start-Sleep -Seconds 5
+if ($proc.HasExited) {
     Write-Host ""
-    Write-Host "[ERROR] Game exited immediately (code $($proc.ExitCode))." -ForegroundColor Red
+    Write-Host "[ERROR] Game closed right after launch (exit code $($proc.ExitCode))." -ForegroundColor Red
     if (Test-Path $RunLog) {
         Write-Host "--- last_run.log ---" -ForegroundColor Yellow
         Get-Content $RunLog -Tail 40
     } else {
-        & $GodotConsole --path $ProjDir --log-file $LogFile
+        Write-Host "(No last_run.log was written - trying console launch for output...)" -ForegroundColor Yellow
+        & $GodotConsole --path $ProjDir
     }
     Read-Host "Press Enter to exit"
     exit 1
 }
 
 if (Test-Path $RunLog) {
-    $runText = Get-Content $RunLog -Raw -ErrorAction SilentlyContinue
-    if ($runText -match "SCRIPT ERROR:|ERROR: Failed to load script|Parse Error:|Compile Error:") {
-        Write-Host ""
-        Write-Host "[ERROR] Godot reported script errors on launch (see $RunLog):" -ForegroundColor Red
-        Get-Content $RunLog | Where-Object { $_ -match "ERROR:|at:|res://|NetworkManager" } | Select-Object -First 25 | ForEach-Object {
-            Write-Host "  $_" -ForegroundColor Yellow
+    try {
+        $fs2 = [System.IO.File]::Open($RunLog, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        $sr2 = New-Object System.IO.StreamReader($fs2)
+        $runText = $sr2.ReadToEnd()
+        $sr2.Close()
+        $fs2.Close()
+        if ($runText -match "SCRIPT ERROR:|ERROR: Failed to load script|Parse Error:|Compile Error:") {
+            Write-Host ""
+            Write-Host "[ERROR] Godot reported script errors on launch (see $RunLog):" -ForegroundColor Red
+            ($runText -split "`r?`n") | Where-Object { $_ -match "ERROR:|at:|res://|NetworkManager" } | Select-Object -First 30 | ForEach-Object {
+                Write-Host "  $_" -ForegroundColor Yellow
+            }
+            Read-Host "Press Enter to exit"
+            exit 1
         }
-        Read-Host "Press Enter to exit"
-        exit 1
-    }
+    } catch { }
 }
 
-Write-Host "Game launched! You can close this window anytime." -ForegroundColor Cyan
-Start-Sleep -Seconds 1
+Write-Host "Game launched! (PID $($proc.Id)) You can close this window anytime." -ForegroundColor Cyan
+Start-Sleep -Seconds 2
 exit 0
