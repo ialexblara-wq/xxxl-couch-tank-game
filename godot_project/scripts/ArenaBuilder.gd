@@ -503,7 +503,7 @@ void fragment() {
 	float n = vnoise(vec2(cos(ang) * 2.2 + seed_offset, sin(ang) * 2.2 - seed_offset));
 	float n2 = vnoise(UV * 6.5 + vec2(seed_offset, -seed_offset));
 	float warp_r = length(c) + (n - 0.5) * 0.48 + (n2 - 0.5) * 0.20;
-	// Soft feathered irregular shoreline — zero hard dark oval edges!
+	// Soft feathered irregular shoreline - zero hard dark oval edges!
 	float alpha_mask = 1.0 - smoothstep(0.42, 0.90, warp_r);
 	float core_mask = 1.0 - smoothstep(0.20, 0.62, warp_r);
 	vec3 col = mix(water_tint.rgb * 0.72, water_tint.rgb * 1.12, core_mask);
@@ -2877,7 +2877,7 @@ void fragment(){
 	float flow=sin(wp.x*0.85+wp.y*0.52-TIME*1.4)*0.5+cos(wp.x*1.12-wp.y*0.74-TIME*1.0)*0.5;
 	float algae=smoothstep(0.58,0.86,fbm(wp*0.32+vec2(TIME*0.01,0.0)))*(1.0-smoothstep(-2.4,0.2,d_water));
 	float foam=(1.0-smoothstep(0.04,0.45,abs(d_water)))*smoothstep(0.3,0.85,n2)*0.32;
-	vec3 wcol=mix(vec3(0.09,0.16,0.10),vec3(0.04,0.09,0.06),smoothstep(0.0,-3.2,d_water))+vec3(0.025,0.045,0.025)*flow;
+	vec3 wcol=mix(vec3(0.09,0.16,0.10),vec3(0.04,0.09,0.06),1.0-smoothstep(-3.2,0.0,d_water))+vec3(0.025,0.045,0.025)*flow;
 	wcol=mix(wcol,vec3(0.24,0.36,0.15),algae*0.55);
 	vec3 alb=mix(bank_base,vec3(0.14,0.12,0.08),bank_m*0.72);
 	alb=mix(alb,wcol,water_m*0.95);
@@ -3024,7 +3024,7 @@ void fragment(){
 	float d_ice=min(d_pond,d_melt);
 	float ice_m=1.0-smoothstep(-0.6,0.7,d_ice);
 	float crack=smoothstep(0.48,0.53,abs(sin(wp.x*1.1+n*4.0)*cos(wp.y*0.9-n2*3.0)));
-	vec3 ice_col=mix(vec3(0.32,0.56,0.72),vec3(0.18,0.34,0.48),smoothstep(0.0,-3.8,d_ice))+vec3(0.28,0.34,0.40)*crack*0.35;
+	vec3 ice_col=mix(vec3(0.32,0.56,0.72),vec3(0.18,0.34,0.48),1.0-smoothstep(-3.8,0.0,d_ice))+vec3(0.28,0.34,0.40)*crack*0.35;
 	alb=mix(alb,ice_col,ice_m*0.92);
 	ALBEDO=alb*mix(0.88,1.04,n);
 	NORMAL_MAP=texture(tex_snow_n,wp*0.12).rgb;

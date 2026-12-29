@@ -56,7 +56,7 @@ var _ai_unstuck_left := 0.0
 var _ai_unstuck_dir := Vector3.BACK
 
 var max_hp := 10.0
-var hp := 4.0
+var hp := 10.0
 var move_speed := 7.6
 var turn_speed := 4.2
 var fire_cd_max := 0.42
@@ -1310,6 +1310,11 @@ func take_damage(amount: float, attacker_id: int) -> void:
 		GameManager.players[player_id].hp = int(ceilf(hp))
 	if hp <= 0.0:
 		_alive = false
+		_ram_timer = 0.0
+		_clear_ram_plow()
+		_aps_timer = 0.0
+		if _aps_dome != null:
+			_aps_dome.visible = false
 		_update_ability_reticle(false, "super", Vector3.FORWARD, 0.0)
 		set_shop_preview("")
 		if GameManager.match_mode == GameManager.MatchMode.LAST_TANK_STANDING or GameManager.match_mode == GameManager.MatchMode.ZOMBIES:

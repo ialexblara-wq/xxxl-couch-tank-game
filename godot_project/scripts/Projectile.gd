@@ -334,6 +334,14 @@ func _ready() -> void:
 		_light.light_energy = 2.6 if kind in ["rail", "nuke", "thermite", "acid", "ricochet"] else 1.8
 
 
+static var _proj_scene_cache: PackedScene = null
+
+static func _get_proj_scene() -> PackedScene:
+	if _proj_scene_cache == null:
+		_proj_scene_cache = load("res://scenes/Projectile.tscn") as PackedScene
+	return _proj_scene_cache
+
+
 func _physics_process(delta: float) -> void:
 	_elapsed += delta
 	life -= delta
@@ -381,8 +389,9 @@ func _physics_process(delta: float) -> void:
 						AudioManager.play("weapon_ricochet", -0.5, randf_range(1.18, 1.38))
 						# Reverse a tiny counter-shard back along incoming path!
 						var back_dir := -direction
-						var cp := load("res://scenes/Projectile.tscn").instantiate() as Projectile
-						if get_tree().current_scene != null:
+						var p_sc := _get_proj_scene()
+						if p_sc != null and get_tree().current_scene != null:
+							var cp := p_sc.instantiate() as Projectile
 							get_tree().current_scene.add_child(cp)
 							cp.setup(global_position, back_dir, 34.0, 0.65, def_t.player_id, Color("#22d3ee"), "aps_counter")
 						queue_free()
@@ -632,7 +641,7 @@ func _trigger_special_on_impact() -> void:
 
 
 func _spawn_shrapnel_cone(base_dir: Vector3) -> void:
-	var p_scene := load("res://scenes/Projectile.tscn") as PackedScene
+	var p_scene := _get_proj_scene()
 	if p_scene == null:
 		return
 	var cur := get_tree().current_scene
@@ -644,7 +653,7 @@ func _spawn_shrapnel_cone(base_dir: Vector3) -> void:
 
 
 func _spawn_cluster_bomblets(center: Vector3) -> void:
-	var p_scene := load("res://scenes/Projectile.tscn") as PackedScene
+	var p_scene := _get_proj_scene()
 	if p_scene == null:
 		return
 	var cur := get_tree().current_scene
