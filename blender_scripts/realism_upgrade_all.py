@@ -18,7 +18,7 @@ import bpy
 from mathutils import Vector
 import tank_common as tc
 
-GODOT_ASSETS = r"C:\Users\ialex\.gemini\antigravity\scratch\tank_game_3d\godot_project\assets"
+GODOT_ASSETS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'godot_project', 'assets')
 
 
 def _tune_materials():

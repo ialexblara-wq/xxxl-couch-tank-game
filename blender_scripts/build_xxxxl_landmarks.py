@@ -6,6 +6,7 @@ Build 4 bespoke 85/15 realistic landmark .glb models for the XXXXL map reworks:
   4. railyard_brick_shed.glb     (Railyard ruined brick locomotive shed w/ open bays & steel trusses)
 """
 
+import tempfile
 import math
 import os
 import random
@@ -13,8 +14,8 @@ import bpy
 import bmesh
 from mathutils import Matrix, Vector
 
-OUT_DIR = r"C:\Users\ialex\.gemini\antigravity\scratch\tank_game_3d\godot_project\assets\xxxxl_landmarks"
-PREV_DIR = r"C:\Users\ialex\.gemini\antigravity\brain\9cc34bb7-e67f-4619-8d22-a913345dec50\prop_previews"
+OUT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'godot_project', 'assets', 'xxxxl_landmarks')
+PREV_DIR = os.path.join(tempfile.gettempdir(), 'prop_previews')
 os.makedirs(OUT_DIR, exist_ok=True)
 os.makedirs(PREV_DIR, exist_ok=True)
 

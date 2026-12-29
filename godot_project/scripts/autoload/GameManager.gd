@@ -18,7 +18,7 @@ const BOT_DIFF_LABELS := ["NEWBIE", "NORMAL", "PRO", "EXPERT"]
 
 enum Phase { LOBBY, COUNTDOWN, PLAYING, ROUND_OVER, MATCH_OVER }
 enum MatchMode { LAST_TANK_STANDING, DEATHMATCH, KING_OF_THE_HILL, ZOMBIES, TDM, CONQUEST }
-enum MapId { FOREST_SAWMILL, OUTPOST_BASTION, RAIL_YARD, INDUSTRIAL_YARD }
+enum MapId { FOREST_SAWMILL, OUTPOST_BASTION, RAIL_YARD, BAYOU_SWAMP, ALPINE_SNOW, INDUSTRIAL_YARD }
 
 const TEAM_NAMES := ["RED", "BLUE", "PURPLE", "YELLOW"]
 const TEAM_COLORS := [
@@ -149,6 +149,28 @@ const TANK_ROSTER := [
 		"ultra_name": "Air Volley", "ultra_kills": 3, "ultra_hits": 0,
 		"ultra_desc": "Radar target 20-missile airstrike",
 		"glb": "res://assets/tanks/burster.glb",
+	},
+	{
+		"id": "titan", "name": "Titan", "role": "Destroyer",
+		"accent": "#dc2626", "max_hp": 12, "speed": 6.4, "turn_speed": 3.5,
+		"fire_cd": 0.50, "proj_speed": 30.0, "proj_dmg": 1.30,
+		"special_ammo": "Sabot APFSDS", "special_max": 10,
+		"super_name": "Trophy APS Shield", "super_cd": 13.5,
+		"super_desc": "3.4s dome intercepts & counters shells",
+		"ultra_name": "Siege Juggernaut", "ultra_kills": 3, "ultra_hits": 0,
+		"ultra_desc": "3 sabot rounds + huge HE bunker-buster",
+		"glb": "res://assets/tanks/titan.glb",
+	},
+	{
+		"id": "gepard", "name": "Gepard", "role": "Infantry",
+		"accent": "#38bdf8", "max_hp": 10, "speed": 7.9, "turn_speed": 4.5,
+		"fire_cd": 0.36, "proj_speed": 32.0, "proj_dmg": 0.85,
+		"special_ammo": "Twin Flak", "special_max": 12,
+		"super_name": "Radar Lock Barrage", "super_cd": 12.0,
+		"super_desc": "Locks 2 foes + 8-round twin 35mm burst",
+		"ultra_name": "Skyfall AA Storm", "ultra_kills": 2, "ultra_hits": 4,
+		"ultra_desc": "360 radar slow + 24 flak airbursts",
+		"glb": "res://assets/tanks/gepard.glb",
 	},
 ]
 
@@ -430,6 +452,10 @@ func get_map_label() -> String:
 			return "OUTPOST BASTION (XXXXL)"
 		MapId.RAIL_YARD:
 			return "RAIL YARD (XXXXL)"
+		MapId.BAYOU_SWAMP:
+			return "BAYOU SWAMP (XXXXL)"
+		MapId.ALPINE_SNOW:
+			return "ALPINE SNOW (XXXXL)"
 		_:
 			return "INDUSTRIAL YARD"
 
@@ -442,6 +468,10 @@ func get_map_name() -> String:
 			return "outpost"
 		MapId.RAIL_YARD:
 			return "railyard"
+		MapId.BAYOU_SWAMP:
+			return "swamp"
+		MapId.ALPINE_SNOW:
+			return "snow"
 		_:
 			return "industrial"
 
@@ -463,6 +493,10 @@ func set_map_by_name(mname: String) -> void:
 		set_map_id(MapId.OUTPOST_BASTION)
 	elif "rail" in low:
 		set_map_id(MapId.RAIL_YARD)
+	elif "swamp" in low or "bayou" in low:
+		set_map_id(MapId.BAYOU_SWAMP)
+	elif "snow" in low or "alpine" in low or "winter" in low:
+		set_map_id(MapId.ALPINE_SNOW)
 	else:
 		set_map_id(MapId.INDUSTRIAL_YARD)
 

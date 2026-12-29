@@ -10,6 +10,7 @@ Individual 85/15 Realism Remaster Pass for ALL 69 Arena Prop Families (123 .glb 
 Always reads from clean pre-remaster backup so re-runs are 100% idempotent.
 """
 
+import tempfile
 import os
 import math
 import bpy
@@ -22,9 +23,9 @@ try:
 except Exception:
     HAS_NP = False
 
-SRC_PRE_DIR = r"C:\Users\ialex\.gemini\antigravity\brain\9cc34bb7-e67f-4619-8d22-a913345dec50\scratch\props_pre_remaster"
-DST_DIR = r"C:\Users\ialex\.gemini\antigravity\scratch\tank_game_3d\godot_project\assets\props"
-PREV_DIR = r"C:\Users\ialex\.gemini\antigravity\scratch\tank_game_3d\assets\previews"
+SRC_PRE_DIR = os.path.join(tempfile.gettempdir(), 'scratch', 'props_pre_remaster')
+DST_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'godot_project', 'assets', 'props')
+PREV_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'assets', 'previews')
 os.makedirs(PREV_DIR, exist_ok=True)
 
 

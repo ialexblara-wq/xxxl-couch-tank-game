@@ -25,6 +25,8 @@ const AMMO_NAME_TO_KIND := {
 	"Isotope Shells":  "isotope_shell",
 	"Acid Globs":      "acid_glob",
 	"Micro-Rockets":   "micro_rocket",
+	"Sabot APFSDS":    "sabot_ap",
+	"Twin Flak":       "twin_flak",
 	# Legacy aliases
 	"AP-Slugs": "ap",
 	"Shrapnel": "shrapnel",
@@ -81,6 +83,12 @@ var _prev_super_ready := true
 var _ram_timer := 0.0
 var _ram_dir := Vector3.FORWARD
 var _ram_plow: Node3D = null
+var _aps_timer := 0.0
+var _aps_dome: MeshInstance3D = null
+var _radar_dish_node: Node3D = null
+var _muzzle_l: Node3D = null
+var _muzzle_r: Node3D = null
+var _alt_barrel := false
 var _pc_ammo_mode := "standard"
 var _pc_ammo_idx := 0
 
@@ -175,8 +183,13 @@ func _build_contact_shadow_and_dust() -> void:
 	pm2.gravity = Vector3(0, 0.55, 0)
 	pm2.scale_min = 0.45
 	pm2.scale_max = 1.15
-	var dusty_map: bool = (GameManager.map_id == GameManager.MapId.FOREST_SAWMILL or GameManager.map_id == GameManager.MapId.RAIL_YARD or GameManager.map_id == GameManager.MapId.OUTPOST_BASTION)
-	pm2.color = Color(0.56, 0.46, 0.36, 0.36) if dusty_map else Color(0.46, 0.46, 0.44, 0.28)
+	var dusty_map: bool = (GameManager.map_id == GameManager.MapId.FOREST_SAWMILL or GameManager.map_id == GameManager.MapId.RAIL_YARD or GameManager.map_id == GameManager.MapId.OUTPOST_BASTION or GameManager.map_id == GameManager.MapId.BAYOU_SWAMP)
+	if GameManager.map_id == GameManager.MapId.ALPINE_SNOW:
+		pm2.color = Color(0.88, 0.94, 1.0, 0.42)
+	elif GameManager.map_id == GameManager.MapId.BAYOU_SWAMP:
+		pm2.color = Color(0.32, 0.34, 0.22, 0.40)
+	else:
+		pm2.color = Color(0.56, 0.46, 0.36, 0.36) if dusty_map else Color(0.46, 0.46, 0.44, 0.28)
 	_tread_dust.process_material = pm2
 	var qm := QuadMesh.new()
 	qm.size = Vector2(0.85, 0.85)
@@ -632,6 +645,9 @@ func _mount_and_normalize_tank_glb(glb_path: String) -> void:
 	_turret_node = _model_root.find_child("Turret", true, false) as Node3D
 	_barrel_node = _model_root.find_child("Barrel", true, false) as Node3D
 	_muzzle_node = _model_root.find_child("Muzzle", true, false) as Node3D
+	_muzzle_l = _model_root.find_child("Muzzle_L", true, false) as Node3D
+	_muzzle_r = _model_root.find_child("Muzzle_R", true, false) as Node3D
+	_radar_dish_node = _model_root.find_child("RadarDish", true, false) as Node3D
 	if _barrel_node != null:
 		_barrel_rest_pos = _barrel_node.position
 
@@ -757,6 +773,33 @@ func trigger_ram_boost(dir: Vector3, duration: float = 0.72) -> void:
 	ExplosionFactory.explode(global_position + _ram_dir * 1.1, 1.4, 0.0, 0.0, player_id, Color("#facc15"), 0.0, 0.4, false)
 
 
+func aps_active() -> bool:
+	return _aps_timer > 0.0
+
+
+func activate_aps_shield(duration: float = 3.4) -> void:
+	_aps_timer = maxf(_aps_timer, duration)
+	if _aps_dome == null:
+		_aps_dome = MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 2.65
+		sm.height = 2.65
+		sm.is_hemisphere = true
+		_aps_dome.mesh = sm
+		_aps_dome.position = Vector3(0.0, 0.08, 0.0)
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color(0.14, 0.85, 1.0, 0.22)
+		mat.emission_enabled = true
+		mat.emission = Color("#38bdf8")
+		mat.emission_energy_multiplier = 2.2
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_aps_dome.material_override = mat
+		add_child(_aps_dome)
+	_aps_dome.visible = true
+
+
 func _clear_ram_plow() -> void:
 	for pv in _ram_pinned:
 		if is_instance_valid(pv) and pv.is_alive():
@@ -840,6 +883,15 @@ func _physics_process(delta: float) -> void:
 		_update_shield_visual()
 	else:
 		collision_mask = 1 | 2 | 8
+	if _aps_timer > 0.0:
+		_aps_timer = maxf(0.0, _aps_timer - delta)
+		if _aps_dome != null:
+			_aps_dome.visible = true
+			_aps_dome.rotate_y(2.8 * delta)
+	elif _aps_dome != null and _aps_dome.visible:
+		_aps_dome.visible = false
+	if _radar_dish_node != null:
+		_radar_dish_node.rotate_y(4.2 * delta)
 	if _slow_timer > 0.0:
 		_slow_timer -= delta
 		if _slow_timer <= 0.0:
@@ -1092,6 +1144,8 @@ func _fire_weapon(ammo_mode: String) -> void:
 				"isotope_shell":   p_col = Color("#84cc16")
 				"acid_glob":       p_col = Color("#4ade80")
 				"micro_rocket":    p_col = Color("#fb923c")
+				"sabot_ap":        p_col = Color("#38bdf8"); cd_mult = 0.92
+				"twin_flak":       p_col = Color("#fbbf24"); cd_mult = 0.85
 				"ap":              p_col = Color("#38bdf8")
 				"shrapnel":        p_col = Color("#ef4444")
 				"thermite":        p_col = Color("#f97316")
@@ -1101,7 +1155,12 @@ func _fire_weapon(ammo_mode: String) -> void:
 	_fire_cd = fire_cd_max * cd_mult
 	_recoil = 1.0
 	var spawn_pos := global_position + Vector3(0.0, 0.85, 0.0) + _aim_dir * 1.4
-	if _muzzle_node != null:
+	if _muzzle_l != null and _muzzle_r != null:
+		var mpick := _muzzle_l if _alt_barrel else _muzzle_r
+		_alt_barrel = not _alt_barrel
+		spawn_pos = mpick.global_position
+		spawn_pos.y = maxf(0.60, spawn_pos.y)
+	elif _muzzle_node != null:
 		spawn_pos = _muzzle_node.global_position
 		spawn_pos.y = maxf(0.60, spawn_pos.y)
 
@@ -1304,6 +1363,9 @@ func reset_for_round(spawn_transform: Transform3D) -> void:
 	_shield_timer = 0.85
 	collision_mask = 1 | 8
 	_ram_timer = 0.0
+	_aps_timer = 0.0
+	if _aps_dome != null:
+		_aps_dome.visible = false
 	_ai_path.clear()
 	_clear_ram_plow()
 	_update_ability_reticle(false, "super", Vector3.FORWARD, 0.0)

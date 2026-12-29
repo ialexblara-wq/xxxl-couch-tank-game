@@ -3,7 +3,7 @@ Modular Arena Prop Kit — FINAL EXPANSION (20 New Props, 22 GLB exports).
 Completes the 44-asset arena prop kit (51 total GLBs in /assets/props/).
 
 Exports all GLBs into:
-  C:\\Users\\ialex\\.gemini\\antigravity\\scratch\\tank_game_3d\\assets\\props\\
+  <repo>/assets\\props\\
 """
 
 import math

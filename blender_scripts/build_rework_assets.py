@@ -1,7 +1,7 @@
 """
 High-Action Super & Ultra Rework — 12 New Blender 5.3.1 .GLB Models.
 Exports into:
-  C:\\Users\\ialex\\.gemini\\antigravity\\scratch\\tank_game_3d\\assets\\projectiles\\
+  <repo>/assets\\projectiles\\
 Matches exact 70/30 stylized-realistic beveled art style:
   - Clean solid colors + crisp PBR maps, light bevels, zero muddy noise
   - Projectiles face +Y forward in Blender -> -Z forward in Godot 4

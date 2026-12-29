@@ -10,6 +10,7 @@ Batch-optimize and convert curated CC0/MIT downloads (Blender 5.3.1 -> Godot 4.8
 - Deletes scratch/ext_tmp/ when finished and writes external_mit_manifest.json.
 """
 
+import tempfile
 import json
 import os
 import re
@@ -19,11 +20,11 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
-DOWNLOADS = r"C:\Users\ialex\Downloads"
-PROJ = r"C:\Users\ialex\.gemini\antigravity\scratch\tank_game_3d\godot_project"
+DOWNLOADS = os.path.join(os.path.expanduser("~"), "Downloads")
+PROJ = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'godot_project')
 OUT_GLB = os.path.join(PROJ, "assets", "external_mit")
 OUT_TEX = os.path.join(PROJ, "assets", "textures", "polyhaven")
-TMP_DIR = r"C:\Users\ialex\.gemini\antigravity\brain\9cc34bb7-e67f-4619-8d22-a913345dec50\scratch\ext_tmp"
+TMP_DIR = os.path.join(tempfile.gettempdir(), 'scratch', 'ext_tmp')
 TEX_OPT_DIR = os.path.join(TMP_DIR, "tex_opt")
 MANIFEST_PATH = os.path.join(OUT_GLB, "external_mit_manifest.json")
 

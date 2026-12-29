@@ -7,7 +7,7 @@ import os
 import numpy as np
 from PIL import Image
 
-OUT_DIR = r"C:\Users\ialex\.gemini\antigravity\scratch\tank_game_3d\godot_project\assets\textures\realism"
+OUT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'godot_project', 'assets', 'textures', 'realism')
 os.makedirs(OUT_DIR, exist_ok=True)
 N = 1024
 

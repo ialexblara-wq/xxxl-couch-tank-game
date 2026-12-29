@@ -17,6 +17,8 @@ godot_project/assets/**/*.glb.import
 !godot_project/assets/textures/polyhaven/*.jpg
 !godot_project/assets/textures/polyhaven/*.hdr
 !godot_project/assets/textures/hyperreal/*.png
+!godot_project/assets/textures/biome2k/*.png
+!godot_project/assets/textures/biome2k/*.jpg
 
 # Local Blender source working directory & duplicate exports (~1 GB)
 /assets/

@@ -4,6 +4,7 @@ conifer tree packs (fir_sapling_medium, fir_tree_01, pine_tree_01) into
 game-ready .glb files for Forest Sawmill (Blender 5.3.1 -> Godot 4.8).
 """
 
+import tempfile
 import os
 import re
 import shutil
@@ -17,10 +18,10 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 import import_downloads_mit as idm
 
-DL = r"C:\Users\ialex\Downloads"
-PROJ = r"C:\Users\ialex\.gemini\antigravity\scratch\tank_game_3d\godot_project"
+DL = os.path.join(os.path.expanduser("~"), "Downloads")
+PROJ = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'godot_project')
 OUT_WW = os.path.join(PROJ, "assets", "ww_pack")
-TMP = r"C:\Users\ialex\.gemini\antigravity\brain\9cc34bb7-e67f-4619-8d22-a913345dec50\scratch\conifer_tmp"
+TMP = os.path.join(tempfile.gettempdir(), 'scratch', 'conifer_tmp')
 os.makedirs(OUT_WW, exist_ok=True)
 os.makedirs(TMP, exist_ok=True)
 

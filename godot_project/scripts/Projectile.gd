@@ -37,6 +37,9 @@ const PROJ_ASSET_MAP := {
 	"mini_nuke":      "res://assets/projectiles/mini_nuke_warhead.glb",
 	"acid_canister":  "res://assets/projectiles/acid_canister_bio.glb",
 	"sludge":         "res://assets/projectiles/acid_canister_bio.glb",
+	"sabot_ap":       "res://assets/projectiles/proj_ap_slug.glb",
+	"twin_flak":      "res://assets/projectiles/proj_shrapnel_cluster.glb",
+	"titan_he":       "res://assets/projectiles/proj_breacher_heavy.glb",
 }
 
 var kind := "standard"
@@ -279,6 +282,24 @@ func _configure_kind() -> void:
 			knockback = 7.5
 			life = 2.4
 			visual_scale = 0.92
+		"sabot_ap":
+			pierce_cover_left = 2
+			cover_mult = 1.85
+			knockback = 8.0
+			life = 1.8
+			visual_scale = 1.32
+		"twin_flak":
+			blast_radius = 2.2
+			cover_mult = 1.15
+			knockback = 5.0
+			life = 1.6
+			visual_scale = 0.95
+		"titan_he":
+			blast_radius = 5.6
+			cover_mult = 3.4
+			knockback = 22.0
+			life = 2.2
+			visual_scale = 2.05
 
 
 func _ready() -> void:
@@ -342,6 +363,30 @@ func _physics_process(delta: float) -> void:
 				ExplosionFactory.spawn_trail_puff(global_position, Color("#4ade80"), 0.20, 0.30, true)
 			"rail":
 				ExplosionFactory.spawn_trail_puff(global_position, Color("#22d3ee"), 0.28, 0.28, true)
+			"sabot_ap":
+				ExplosionFactory.spawn_trail_puff(global_position, Color("#38bdf8"), 0.16, 0.26, true)
+			"twin_flak":
+				ExplosionFactory.spawn_trail_puff(global_position, Color("#fbbf24"), 0.18, 0.20, true)
+			"titan_he":
+				ExplosionFactory.spawn_trail_puff(global_position, Color("#ef4444"), 0.28, 0.36, true)
+
+	# Trophy APS Shield interception (Titan Super): intercepts incoming enemy projectiles mid-air!
+	if not use_arc and owner_player_id > 0 and kind != "aps_counter":
+		for tn in get_tree().get_nodes_in_group("tanks"):
+			if tn is TankController:
+				var def_t := tn as TankController
+				if def_t.player_id != owner_player_id and def_t.is_alive() and def_t.aps_active() and not GameManager.is_friendly(owner_player_id, def_t.player_id):
+					if def_t.global_position.distance_to(global_position) <= 3.35:
+						ExplosionFactory.explode(global_position, 1.4, 0.0, 0.0, def_t.player_id, Color("#22d3ee"), 0.0, 0.45, false)
+						AudioManager.play("weapon_ricochet", -0.5, randf_range(1.18, 1.38))
+						# Reverse a tiny counter-shard back along incoming path!
+						var back_dir := -direction
+						var cp := load("res://scenes/Projectile.tscn").instantiate() as Projectile
+						if get_tree().current_scene != null:
+							get_tree().current_scene.add_child(cp)
+							cp.setup(global_position, back_dir, 34.0, 0.65, def_t.player_id, Color("#22d3ee"), "aps_counter")
+						queue_free()
+						return
 
 	if use_arc:
 		var t := clampf(_elapsed / flight_time, 0.0, 1.0)
@@ -565,6 +610,12 @@ func _trigger_special_on_impact() -> void:
 			ExplosionFactory.spawn_hazard_zone(global_position, 2.1, 3.0, 0.95, 0.62, Color("#4ade80"), owner_player_id, "acid")
 		"micro_rocket":
 			ExplosionFactory.explode(global_position, blast_radius, damage * 0.55, knockback, owner_player_id, Color("#fb923c"), cover_mult, 0.55, false)
+		"twin_flak":
+			ExplosionFactory.explode(global_position, maxf(1.8, blast_radius), damage * 0.45, knockback, owner_player_id, Color("#fbbf24"), cover_mult, 0.45, false)
+		"titan_he":
+			ExplosionFactory.explode(global_position, maxf(5.2, blast_radius), damage * 0.85, knockback, owner_player_id, Color("#ef4444"), cover_mult, 1.45, true)
+			ExplosionFactory.add_scorch_stain(global_position, 4.6, Color(0.10, 0.08, 0.07, 0.82))
+			ExplosionFactory.trigger_camera_punch(-2.2, 0.65)
 		"slug", "golden_slug":
 			ExplosionFactory.explode(global_position, 1.8, 0.5, 8.0, owner_player_id, Color("#facc15"), 1.3, 0.6, true)
 		"sawblade":

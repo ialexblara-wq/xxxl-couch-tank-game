@@ -17,7 +17,7 @@ import bmesh
 from mathutils import Vector, Matrix, Euler
 import numpy as np
 
-ROOT_DIR = r"C:\Users\ialex\.gemini\antigravity\scratch\tank_game_3d"
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODELS_DIR = os.path.join(ROOT_DIR, "assets", "models", "tanks")
 BLEND_DIR = os.path.join(ROOT_DIR, "assets", "blend", "tanks")
 PREVIEWS_DIR = os.path.join(ROOT_DIR, "assets", "previews")

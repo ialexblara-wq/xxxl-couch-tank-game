@@ -133,6 +133,18 @@ static func trigger_super(tank: TankController, aim: Vector3) -> void:
 					tank.kick_recoil(0.75)
 				)
 
+		"titan":
+			# Trophy APS Shield (13.5s): 3.4s energy dome intercepts incoming enemy shells & fires counter-shards!
+			tank.activate_aps_shield(3.4)
+			tank.apply_speed_boost(1.16, 3.4)
+			AudioManager.play("chain_lightning", 0.0, 1.32)
+			ExplosionFactory.spawn_muzzle_ring(tank.global_position + Vector3(0.0, 0.9, 0.0), Vector3.UP, Color("#38bdf8"))
+			ExplosionFactory.spawn_warning_ring(tank.global_position, 3.35, 3.4, Color("#38bdf8"), false)
+
+		"gepard":
+			# Radar Lock Barrage (12s): paints 2 enemies & rips an 8-round alternating twin-35mm burst!
+			_gepard_radar_barrage(tank, aim, root, fx_root)
+
 
 static func trigger_ultra(tank: TankController, aim: Vector3) -> bool:
 	var root := _scene_root(tank)
@@ -211,6 +223,14 @@ static func trigger_ultra(tank: TankController, aim: Vector3) -> bool:
 				return true
 			NetworkManager.open_air_volley(pid)
 			return false
+
+		"titan":
+			# Siege Juggernaut: APS overdrive + 3 blistering sabot shells + massive 125mm HE bunker-buster finale!
+			_titan_siege_juggernaut(tank, aim, root)
+
+		"gepard":
+			# Skyfall AA Storm: 360 radar slow pulse + 24-round alternating HE-Frag flak storm!
+			_gepard_skyfall_aa_storm(tank, aim, root, fx_root)
 	return true
 
 
@@ -1286,3 +1306,165 @@ static func execute_air_volley(tank: TankController, target_world: Vector3, radi
 				p.setup_arc(start_sky, drop, 1.8, 0.58, 2.4, 3.4, pid, Color("#ef4444"), "missile")
 			)
 	NetworkManager.queue_haptic(pid, "ultra")
+
+
+# ---------------------------------------------------------------------------
+# New Tanks #11 (TITAN — Merkava/T-90M) & #12 (GEPARD — Flakpanzer Twin-35mm)
+# ---------------------------------------------------------------------------
+
+static func _titan_siege_juggernaut(tank: TankController, aim: Vector3, root: Node) -> void:
+	var pid := tank.player_id
+	var dir := Vector3(aim.x, 0.0, aim.z).normalized()
+	if dir.length_squared() < 0.01:
+		dir = tank._aim_dir
+	tank.activate_aps_shield(2.8)
+	tank.apply_speed_boost(1.22, 2.8)
+	AudioManager.play("earthshaker_slam", 1.5, 0.92)
+	ExplosionFactory.trigger_screen_flash(Color("#ef4444"), 0.25, 0.18)
+	ExplosionFactory.trigger_camera_punch(-2.4, 0.55, dir)
+
+	for i in range(3):
+		var tw := tank.create_tween()
+		tw.tween_interval(float(i) * 0.22)
+		tw.tween_callback(func():
+			if not is_instance_valid(tank) or not tank.is_alive() or GameManager.phase != GameManager.Phase.PLAYING:
+				return
+			var live_d := tank._aim_dir
+			var mp := _muzzle_pos(tank, live_d)
+			var p := PROJ_SCENE.instantiate() as Projectile
+			root.add_child(p)
+			p.setup(mp, live_d, 44.0, 2.6, pid, Color("#38bdf8"), "sabot_ap")
+			ExplosionFactory.spawn_muzzle_ring(mp, live_d, Color("#ef4444"))
+			AudioManager.play("weapon_ap", 1.5, 0.88 + float(i) * 0.08)
+			tank.kick_recoil(1.25)
+		)
+
+	# Colossal 125mm HE bunker-buster finale!
+	var tw_fin := tank.create_tween()
+	tw_fin.tween_interval(0.76)
+	tw_fin.tween_callback(func():
+		if not is_instance_valid(tank) or not tank.is_alive() or GameManager.phase != GameManager.Phase.PLAYING:
+			return
+		var live_d := tank._aim_dir
+		var mp := _muzzle_pos(tank, live_d)
+		var p := PROJ_SCENE.instantiate() as Projectile
+		root.add_child(p)
+		p.setup(mp, live_d, 34.0, 5.2, pid, Color("#ef4444"), "titan_he")
+		ExplosionFactory.spawn_muzzle_ring(mp, live_d, Color("#facc15"))
+		ExplosionFactory.trigger_hitstop(0.06, 0.18)
+		ExplosionFactory.trigger_camera_punch(-3.2, 0.80, live_d)
+		AudioManager.play("nuke_boom", 1.0, 1.28)
+		tank.kick_recoil(1.6)
+	)
+
+
+static func _gepard_muzzle(tank: TankController, left_side: bool, aim: Vector3) -> Vector3:
+	if left_side and tank._muzzle_l != null:
+		var pl := tank._muzzle_l.global_position
+		pl.y = maxf(0.60, pl.y)
+		return pl
+	if (not left_side) and tank._muzzle_r != null:
+		var pr := tank._muzzle_r.global_position
+		pr.y = maxf(0.60, pr.y)
+		return pr
+	return _muzzle_pos(tank, aim)
+
+
+static func _gepard_radar_barrage(tank: TankController, aim: Vector3, root: Node, fx_root: Node) -> void:
+	var pid := tank.player_id
+	var dir := Vector3(aim.x, 0.0, aim.z).normalized()
+	if dir.length_squared() < 0.01:
+		dir = tank._aim_dir
+	AudioManager.play("chain_lightning", -0.5, 1.48)
+	ExplosionFactory.spawn_warning_ring(tank.global_position, 15.0, 0.45, Color("#38bdf8"), false)
+
+	var enemies: Array[TankController] = []
+	for n in tank.get_tree().get_nodes_in_group("tanks"):
+		if n is TankController and (n as TankController).player_id != pid and (n as TankController).is_alive() and not GameManager.is_friendly(pid, (n as TankController).player_id):
+			var en := n as TankController
+			if en.global_position.distance_to(tank.global_position) <= 16.0:
+				enemies.append(en)
+	enemies.sort_custom(func(a: TankController, b: TankController) -> bool:
+		return a.global_position.distance_squared_to(tank.global_position) < b.global_position.distance_squared_to(tank.global_position)
+	)
+	var targets := enemies.slice(0, mini(2, enemies.size()))
+	for t_en in targets:
+		NetworkManager.send_phone_fx(t_en.player_id, "marked", 950, "RADAR LOCK!")
+
+	for i in range(8):
+		var left_b := (i % 2 == 0)
+		var tw := tank.create_tween()
+		tw.tween_interval(float(i) * 0.085)
+		tw.tween_callback(func():
+			if not is_instance_valid(tank) or not tank.is_alive() or GameManager.phase != GameManager.Phase.PLAYING:
+				return
+			var shot_dir := dir.rotated(Vector3.UP, deg_to_rad(randf_range(-4.5, 4.5)))
+			if not targets.is_empty():
+				var t_pick := targets[i % targets.size()]
+				if is_instance_valid(t_pick) and t_pick.is_alive():
+					var td := t_pick.global_position - tank.global_position
+					td.y = 0.0
+					if td.length_squared() > 0.04:
+						shot_dir = td.normalized().rotated(Vector3.UP, deg_to_rad(randf_range(-3.0, 3.0)))
+			var mp := _gepard_muzzle(tank, left_b, shot_dir)
+			var p := PROJ_SCENE.instantiate() as Projectile
+			root.add_child(p)
+			p.setup(mp, shot_dir, 36.0, 0.92, pid, Color("#38bdf8"), "twin_flak")
+			ExplosionFactory.spawn_muzzle_ring(mp, shot_dir, Color("#fbbf24"))
+			_eject_brass_casing(fx_root, tank.global_position + Vector3(0.0, 1.05, 0.0), shot_dir)
+			tank.play_caster_sfx("revolver_fan", -2.5, randf_range(1.18, 1.38))
+			tank.kick_recoil(0.45)
+		)
+
+
+static func _gepard_skyfall_aa_storm(tank: TankController, aim: Vector3, root: Node, fx_root: Node) -> void:
+	var pid := tank.player_id
+	var dir := Vector3(aim.x, 0.0, aim.z).normalized()
+	if dir.length_squared() < 0.01:
+		dir = tank._aim_dir
+	AudioManager.play("chain_lightning", 1.8, 1.15)
+	ExplosionFactory.trigger_screen_flash(Color("#38bdf8"), 0.28, 0.20)
+	ExplosionFactory.trigger_camera_punch(-2.2, 0.55)
+	ExplosionFactory.spawn_warning_ring(tank.global_position, 15.0, 1.2, Color("#38bdf8"), true)
+
+	# 360° radar slow + mark sweep!
+	var marked: Array[TankController] = []
+	for n in tank.get_tree().get_nodes_in_group("tanks"):
+		if n is TankController and (n as TankController).player_id != pid and (n as TankController).is_alive() and not GameManager.is_friendly(pid, (n as TankController).player_id):
+			var en := n as TankController
+			if en.global_position.distance_to(tank.global_position) <= 16.5:
+				en.apply_slow(0.55, 2.6)
+				marked.append(en)
+				NetworkManager.send_phone_fx(en.player_id, "marked", 1400, "FLAK LOCK!")
+
+	# 24-round blistering alternating HE-Frag flak storm!
+	for i in range(24):
+		var left_b := (i % 2 == 0)
+		var tw := tank.create_tween()
+		tw.tween_interval(0.14 + float(i) * 0.068)
+		tw.tween_callback(func():
+			if not is_instance_valid(tank) or not tank.is_alive() or GameManager.phase != GameManager.Phase.PLAYING:
+				return
+			var shot_dir := tank._aim_dir.rotated(Vector3.UP, deg_to_rad(randf_range(-10.0, 10.0)))
+			if not marked.is_empty():
+				var en := marked[i % marked.size()]
+				if is_instance_valid(en) and en.is_alive():
+					var td := en.global_position - tank.global_position
+					td.y = 0.0
+					if td.length_squared() > 0.04:
+						shot_dir = td.normalized().rotated(Vector3.UP, deg_to_rad(randf_range(-5.5, 5.5)))
+			var mp := _gepard_muzzle(tank, left_b, shot_dir)
+			var p := PROJ_SCENE.instantiate() as Projectile
+			root.add_child(p)
+			p.setup(mp, shot_dir, 40.0, 1.05, pid, Color("#fbbf24"), "twin_flak")
+			ExplosionFactory.spawn_muzzle_ring(mp, shot_dir, Color("#38bdf8"))
+			if i % 3 == 0:
+				_eject_brass_casing(fx_root, tank.global_position + Vector3(0.0, 1.08, 0.0), shot_dir)
+				tank.play_caster_sfx("revolver_fan", -2.2, randf_range(1.12, 1.38))
+			if i % 4 == 0 and not marked.is_empty():
+				var tgt := marked[i % marked.size()]
+				if is_instance_valid(tgt) and tgt.is_alive():
+					var burst_p := tgt.global_position + Vector3(randf_range(-1.8, 1.8), 0.75, randf_range(-1.8, 1.8))
+					ExplosionFactory.explode(burst_p, 2.8, 1.15, 6.0, pid, Color("#fbbf24"), 0.85, 0.45, false)
+			tank.kick_recoil(0.42)
+		)

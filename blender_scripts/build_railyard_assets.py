@@ -22,8 +22,8 @@ try:
 except Exception:
     HAS_NP = False
 
-OUT_DIR = r"C:\Users\ialex\.gemini\antigravity\scratch\tank_game_3d\godot_project\assets\props\railyard"
-PREV_DIR = r"C:\Users\ialex\.gemini\antigravity\scratch\tank_game_3d\assets\previews"
+OUT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'godot_project', 'assets', 'props', 'railyard')
+PREV_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'assets', 'previews')
 os.makedirs(OUT_DIR, exist_ok=True)
 os.makedirs(PREV_DIR, exist_ok=True)
 

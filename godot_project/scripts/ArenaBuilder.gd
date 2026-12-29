@@ -14,6 +14,8 @@ const PROP_BASE := "res://assets/props/"
 const LM_BASE := "res://assets/xxxxl_landmarks/"
 const HR_BASE := "res://assets/hyperreal/"
 const HR_TEX_BASE := "res://assets/textures/hyperreal/"
+const BIOME_BASE := "res://assets/biome_pack/"
+const BIOME_TEX_BASE := "res://assets/textures/biome2k/"
 
 var arena_half_w: float = 40.0
 var arena_half_d: float = 30.0
@@ -79,6 +81,18 @@ func rebuild_map(map_id: int) -> void:
 		_apply_map_sky(true, "abandoned_hopper_2k.hdr")
 		_build_floor_railyard_xxxxl()
 		_build_rail_yard_xxxxl()
+	elif map_id == GameManager.MapId.BAYOU_SWAMP:
+		arena_half_w = 42.0
+		arena_half_d = 32.0
+		_apply_map_sky(true, "meadow_2_2k.hdr")
+		_build_floor_bayou_swamp()
+		_build_bayou_swamp_xxxxl()
+	elif map_id == GameManager.MapId.ALPINE_SNOW:
+		arena_half_w = 42.0
+		arena_half_d = 32.0
+		_apply_map_sky(true, "meadow_2_2k.hdr")
+		_build_floor_alpine_snow()
+		_build_alpine_snow_xxxxl()
 	else:
 		arena_half_w = 24.0
 		arena_half_d = 18.0
@@ -90,6 +104,13 @@ func rebuild_map(map_id: int) -> void:
 	_build_ground_clutter(map_id)
 	_define_spawn_points()
 	GraphicsSettings.apply_current_settings()
+	# Apply per-biome sun/fog colors AFTER GraphicsSettings so Bayou mist & Alpine snow light stick cleanly!
+	if map_id == GameManager.MapId.BAYOU_SWAMP:
+		_apply_biome_atmosphere(Color("#f4dca4"), 2.95, Color("#5b6852"), 0.0058, Color("#5e8064"), 0.56)
+	elif map_id == GameManager.MapId.ALPINE_SNOW:
+		_apply_biome_atmosphere(Color("#fff0d6"), 3.30, Color("#b9cce0"), 0.0032, Color("#7aa8e8"), 0.62)
+	else:
+		_apply_biome_atmosphere(Color("#ffd294"), 3.20, Color("#7a766d"), 0.0032, Color("#6c92cf"), 0.42)
 	call_deferred("rebuild_nav_grid")
 
 
@@ -204,17 +225,30 @@ static func _seg_dist_2d(p: Vector2, a: Vector2, b: Vector2) -> float:
 
 
 func is_point_in_water(pos: Vector3) -> bool:
-	# Interactive shallow creeks on Forest Sawmill (driving over the 2 wooden bridges stays DRY!)
-	if current_map_id != GameManager.MapId.FOREST_SAWMILL:
-		return false
 	var wp := Vector2(pos.x, pos.z)
-	# Exclude the two wooden bridge spans
-	if wp.distance_to(Vector2(-22.5, 11.2)) <= 3.6 or wp.distance_to(Vector2(21.5, -10.2)) <= 3.6:
-		return false
-	var qc := wp + Vector2(sin(wp.y * 0.14) * 1.6, cos(wp.x * 0.11) * 1.4)
-	var d1 := _seg_dist_2d(qc, Vector2(-44.0, 19.0), Vector2(-12.0, 8.5))
-	var d2 := _seg_dist_2d(qc, Vector2(12.0, -6.5), Vector2(44.0, -19.0))
-	return minf(d1, d2) <= 2.65
+	# Interactive shallow creeks on Forest Sawmill (driving over the 2 wooden bridges stays DRY!)
+	if current_map_id == GameManager.MapId.FOREST_SAWMILL:
+		if wp.distance_to(Vector2(-22.5, 11.2)) <= 3.6 or wp.distance_to(Vector2(21.5, -10.2)) <= 3.6:
+			return false
+		var qc := wp + Vector2(sin(wp.y * 0.14) * 1.6, cos(wp.x * 0.11) * 1.4)
+		var d1 := _seg_dist_2d(qc, Vector2(-44.0, 19.0), Vector2(-12.0, 8.5))
+		var d2 := _seg_dist_2d(qc, Vector2(12.0, -6.5), Vector2(44.0, -19.0))
+		return minf(d1, d2) <= 2.65
+	# Broad Bayou Swamp lagoon + dual winding channels (3 wooden bridges stay DRY!)
+	if current_map_id == GameManager.MapId.BAYOU_SWAMP:
+		if wp.distance_to(Vector2(-15.5, 9.5)) <= 3.9 or wp.distance_to(Vector2(15.5, -9.5)) <= 3.9 or wp.distance_to(Vector2(0.0, 0.0)) <= 5.2:
+			return false
+		var qb := wp + Vector2(sin(wp.y * 0.11) * 2.4, cos(wp.x * 0.09) * 2.1)
+		var d_lag := qb.length() - 10.6
+		var d_c1 := _seg_dist_2d(qb, Vector2(-44.0, 22.0), Vector2(44.0, -22.0)) - 3.4
+		var d_c2 := _seg_dist_2d(qb, Vector2(-36.0, -20.0), Vector2(36.0, 20.0)) - 2.6
+		return minf(d_lag, minf(d_c1, d_c2)) <= 0.0
+	# Alpine Snow frozen pond edge / icy meltwater pool
+	if current_map_id == GameManager.MapId.ALPINE_SNOW:
+		var d_pond := wp.distance_to(Vector2(-10.5, -9.0))
+		var d_melt := wp.distance_to(Vector2(16.0, 12.0))
+		return d_pond <= 6.2 or d_melt <= 4.6
+	return false
 
 
 func get_team_spawn_points(team_id: int) -> Array[Transform3D]:
@@ -1944,8 +1978,8 @@ func _build_ground_clutter(map_id: int) -> void:
 	chip_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_decor_root.add_child(chip_node)
 
-	# 3. Tiny dry grass blades tucked along walls & berms
-	if map_id != GameManager.MapId.INDUSTRIAL_YARD:
+	# 3. Tiny dry grass blades tucked along walls & berms (skip on snow!)
+	if map_id != GameManager.MapId.INDUSTRIAL_YARD and map_id != GameManager.MapId.ALPINE_SNOW:
 		var gr_mm := MultiMesh.new()
 		gr_mm.transform_format = MultiMesh.TRANSFORM_3D
 		gr_mm.instance_count = 180
@@ -1953,7 +1987,12 @@ func _build_ground_clutter(map_id: int) -> void:
 		gb.size = Vector3(0.06, 0.28, 0.025)
 		gr_mm.mesh = gb
 		var gr_mat := StandardMaterial3D.new()
-		gr_mat.albedo_color = Color("#546134") if map_id == GameManager.MapId.FOREST_SAWMILL else Color("#5d5836")
+		if map_id == GameManager.MapId.BAYOU_SWAMP:
+			gr_mat.albedo_color = Color("#3a4d29")
+		elif map_id == GameManager.MapId.FOREST_SAWMILL:
+			gr_mat.albedo_color = Color("#546134")
+		else:
+			gr_mat.albedo_color = Color("#5d5836")
 		gr_mat.roughness = 0.90
 		for i in range(gr_mm.instance_count):
 			var a: Vector3 = anchors[rng.randi() % anchors.size()]
@@ -2732,3 +2771,335 @@ func _build_rail_yard_xxxxl() -> void:
 	_place_ext("ph_flood_lights", Vector3(-16.0, 0.0, -16.0), -35.0, Vector3(1.2, 2.34, 1.2))
 	_place_ext("ph_flood_lights", Vector3(16.0, 0.0, 16.0), 145.0, Vector3(1.2, 2.34, 1.2))
 	_add_warm_lamp_pool(Vector3(0.0, 8.5, 0.0), Color("#ffdfa8"), 2.4, 22.0, false)
+
+
+# ===========================================================================
+# BIOME PACK HELPERS (2K Poly Haven Swamp/Snow Assets + Custom Cabins!)
+# ===========================================================================
+
+func _apply_biome_atmosphere(sun_col: Color, sun_e: float, fog_col: Color, fog_d: float, rim_col: Color, rim_e: float) -> void:
+	var sun := get_node_or_null("SunLight") as DirectionalLight3D
+	if sun != null:
+		sun.light_color = sun_col
+		sun.light_energy = sun_e
+	var rim := get_node_or_null("RimFill") as DirectionalLight3D
+	if rim != null:
+		rim.light_color = rim_col
+		rim.light_energy = rim_e
+	if _world_env != null and _world_env.environment != null:
+		_world_env.environment.fog_light_color = fog_col
+		_world_env.environment.fog_density = fog_d
+
+
+func _place_biome(
+	biome_id: String,
+	pos: Vector3,
+	yaw_deg: float = 0.0,
+	size: Vector3 = Vector3(2.0, 2.0, 2.0),
+	floor_pad: bool = false,
+	scale_mul: float = 1.0,
+	frost_tint: bool = false
+) -> DestructibleProp:
+	var p := DestructibleProp.new()
+	p.prop_id = biome_id
+	p.intact_glb = BIOME_BASE + biome_id + ".glb"
+	p.is_destructible = false
+	p.skip_realism_override = true
+	p.is_floor_pad = floor_pad
+	p.collider_size = size
+	p.collider_offset = Vector3(0.0, size.y * 0.5, 0.0)
+	p.position = pos
+	p.rotation_degrees = Vector3(0.0, yaw_deg, 0.0)
+	p.scale = Vector3.ONE * scale_mul
+	_props_root.add_child(p)
+	if frost_tint:
+		call_deferred("_tint_alpine_rock", p)
+	return p
+
+
+func _tint_alpine_rock(root: Node) -> void:
+	if root == null or not is_instance_valid(root):
+		return
+	var stk: Array[Node] = [root]
+	while stk.size() > 0:
+		var cur: Node = stk.pop_back()
+		if cur is MeshInstance3D and (cur as MeshInstance3D).mesh != null:
+			var mi := cur as MeshInstance3D
+			for s_idx in range(mi.mesh.get_surface_count()):
+				var mat := mi.get_active_material(s_idx)
+				if mat is StandardMaterial3D:
+					var sm := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+					sm.albedo_color = Color("#9fb0c2")
+					sm.roughness = 0.72
+					sm.metallic = 0.05
+					mi.set_surface_override_material(s_idx, sm)
+		for ch in cur.get_children():
+			stk.append(ch)
+
+
+# ===========================================================================
+# MAP 4: BAYOU SWAMP (XXXXL 84m x 64m — Broad Water + Stilt Cabins + 2K Trees!)
+# ===========================================================================
+
+func _build_floor_bayou_swamp() -> void:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode cull_back;
+uniform sampler2D tex_mud : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_mud_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_leaves : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_grass : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+varying vec3 v_wp;
+float h21(vec2 p){p=fract(p*vec2(127.1,311.7));p+=dot(p,p+34.23);return fract(p.x*p.y);}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p),u=f*f*(3.0-2.0*f);return mix(mix(h21(i),h21(i+vec2(1,0)),u.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),u.x),u.y);}
+float fbm(vec2 p){float v=0.0,a=0.5;mat2 r=mat2(vec2(0.8,-0.6),vec2(0.6,0.8));for(int i=0;i<4;i++){v+=a*vn(p);p=r*p*2.02;a*=0.5;}return v;}
+float sds(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/dot(ba,ba),0.0,1.0);return length(pa-ba*h);}
+void vertex(){v_wp=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz;}
+void fragment(){
+	vec2 wp=v_wp.xz;
+	float n=fbm(wp*0.065), n2=fbm(wp*0.18+vec2(3.4,-6.1));
+	vec3 mud=texture(tex_mud,wp*0.14).rgb*vec3(0.72,0.68,0.52);
+	vec3 leaves=texture(tex_leaves,wp*0.16).rgb*vec3(0.76,0.80,0.52);
+	vec3 moss=texture(tex_grass,wp*0.12).rgb*vec3(0.46,0.68,0.34);
+	vec3 bank_base=mix(mix(mud,leaves,smoothstep(0.32,0.72,n)),moss,smoothstep(0.42,0.82,n2)*0.72);
+	// Winding Bayou lagoon + twin channels intersecting across the arena!
+	vec2 qb=wp+vec2(sin(wp.y*0.11)*2.4,cos(wp.x*0.09)*2.1);
+	float d_lag=length(qb)-10.6;
+	float d_c1=sds(qb,vec2(-44.0,22.0),vec2(44.0,-22.0))-3.4;
+	float d_c2=sds(qb,vec2(-36.0,-20.0),vec2(36.0,20.0))-2.6;
+	float d_water=min(d_lag,min(d_c1,d_c2))+(n2-0.5)*1.4;
+	// Keep central repair island raised & mossy!
+	float d_island=5.2-length(wp);
+	d_water=max(d_water,d_island);
+	float bank_m=1.0-smoothstep(-0.3,2.6,d_water);
+	float water_m=1.0-smoothstep(-0.6,0.8,d_water);
+	float flow=sin(wp.x*0.85+wp.y*0.52-TIME*1.4)*0.5+cos(wp.x*1.12-wp.y*0.74-TIME*1.0)*0.5;
+	float algae=smoothstep(0.58,0.86,fbm(wp*0.32+vec2(TIME*0.01,0.0)))*(1.0-smoothstep(-2.4,0.2,d_water));
+	float foam=(1.0-smoothstep(0.04,0.45,abs(d_water)))*smoothstep(0.3,0.85,n2)*0.32;
+	vec3 wcol=mix(vec3(0.09,0.16,0.10),vec3(0.04,0.09,0.06),smoothstep(0.0,-3.2,d_water))+vec3(0.025,0.045,0.025)*flow;
+	wcol=mix(wcol,vec3(0.24,0.36,0.15),algae*0.55);
+	vec3 alb=mix(bank_base,vec3(0.14,0.12,0.08),bank_m*0.72);
+	alb=mix(alb,wcol,water_m*0.95);
+	alb=mix(alb,vec3(0.58,0.68,0.52),foam);
+	vec3 wnrm=normalize(vec3(flow*0.08,sin(wp.y*0.9+TIME*1.1)*0.07,1.0))*0.5+0.5;
+	ALBEDO=alb*mix(0.84,1.08,n);
+	NORMAL_MAP=mix(texture(tex_mud_n,wp*0.14).rgb,wnrm,water_m*0.92);
+	NORMAL_MAP_DEPTH=1.45;
+	ROUGHNESS=mix(0.88,0.48,bank_m*0.65);
+	ROUGHNESS=mix(ROUGHNESS,0.09,water_m*0.92);
+	SPECULAR=mix(0.24,0.86,water_m);
+	METALLIC=0.0;
+}
+"""
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter("tex_mud", load(BIOME_TEX_BASE + "brown_mud_albedo.jpg") as Texture2D)
+	sm.set_shader_parameter("tex_mud_n", load(BIOME_TEX_BASE + "brown_mud_normal.png") as Texture2D)
+	sm.set_shader_parameter("tex_leaves", load(BIOME_TEX_BASE + "mud_leaves_albedo.jpg") as Texture2D)
+	sm.set_shader_parameter("tex_grass", load(PH_TEX_BASE + "grass_path_2_albedo.jpg") as Texture2D)
+	_build_xxxxl_terrain_mesh(arena_half_w, arena_half_d, sm)
+
+
+func _build_bayou_swamp_xxxxl() -> void:
+	# Central mossy repair island & flank supply drop pads
+	_place("repair_bay_pad", Vector3(0.0, 0.0, 0.0), 0.0, Vector3.ONE, false, 1.0, true)
+	repair_pad_positions = [Vector3(0.0, 0.0, 0.0)]
+	supply_pad_positions = [Vector3(-23.0, 0.0, -4.0), Vector3(23.0, 0.0, 4.0)]
+	for sp in supply_pad_positions:
+		_place("supply_drop_pad", sp, 0.0, Vector3.ONE, false, 1.0, true)
+
+	# 2 Custom High-Detail Bayou Stilt Cabins with warm glowing amber lanterns over the murky lagoon!
+	_place_biome("swamp_stilt_cabin", Vector3(-13.8, 0.0, -13.5), 32.0, Vector3(5.2, 4.6, 5.8), false, 1.05)
+	_add_warm_lamp_pool(Vector3(-12.2, 2.6, -10.8), Color("#ff9d3b"), 2.4, 14.0, false)
+	_place_biome("swamp_stilt_cabin", Vector3(14.5, 0.0, 12.8), -148.0, Vector3(5.2, 4.6, 5.8), false, 1.08)
+	_add_warm_lamp_pool(Vector3(12.8, 2.6, 10.2), Color("#ff9d3b"), 2.4, 14.0, false)
+
+	# Wooden Tank Bridges spanning the winding Bayou channels (drive dry!)
+	_place_lm("wooden_bridge_span", Vector3(-15.5, 0.0, 9.5), 26.0, Vector3.ONE, true, 1.24)
+	_place_lm("wooden_bridge_span", Vector3(15.5, 0.0, -9.5), 26.0, Vector3.ONE, true, 1.24)
+
+	# Outpost ruins, wrecked vehicles, watchtower, sandbags & oil tins
+	_place_hr("wooden_guard_tower", Vector3(25.5, 0.0, -19.5), -38.0, Vector3(2.8, 5.2, 2.8), false, 0.92)
+	_place_ext("tent_military", Vector3(-29.5, 0.0, -13.5), 20.0, Vector3(4.8, 1.92, 4.4))
+	_place_ww("ww_t34_wreck", Vector3(6.8, 0.0, -18.5), -24.0, Vector3(4.2, 1.05, 1.65))
+	_place_ww("ww_car_wreck", Vector3(-22.5, 0.0, 17.5), 42.0, Vector3(3.3, 1.05, 1.75))
+	for ot in [Vector3(-10.2, 0.0, -11.5), Vector3(11.4, 0.0, 10.2), Vector3(-26.8, 0.0, -9.5), Vector3(27.2, 0.0, 9.2)]:
+		_place_biome("ph_oil_tin", ot, 18.0, Vector3(0.7, 0.6, 0.7), false, 1.25)
+	for sb in [
+		[Vector3(-19.5, 0.0, 1.5), 74.0], [Vector3(19.5, 0.0, -1.5), -106.0],
+		[Vector3(-5.2, 0.0, 14.5), 14.0], [Vector3(5.8, 0.0, -14.2), -16.0],
+		[Vector3(-28.5, 0.0, 4.0), 88.0], [Vector3(28.5, 0.0, -4.0), -86.0],
+	]:
+		_place("sandbag_barricade", sb[0], float(sb[1]), Vector3(2.0, 0.72, 0.65), true, 20.0, false, true, true)
+	for br in [Vector3(-11.0, 0.0, 19.5), Vector3(11.5, 0.0, -19.5), Vector3(-25.5, 0.0, 12.2)]:
+		_place("barrel_acid_green", br, 0.0, Vector3(0.85, 1.1, 0.85), true, 20.0, false, true, true)
+
+	# Dense mossy boulders & Poly Haven 2K Pachira swamp trees + gnarled shrubs + ferns + broadleafs!
+	for rk in [
+		[Vector3(-16.5, 0.0, -4.8), 20.0, 1.05, "ph_boulder_a"],
+		[Vector3(17.2, 0.0, 4.2), -45.0, 1.10, "ph_boulder_b"],
+		[Vector3(-6.2, 0.0, -21.5), 12.0, 1.20, "ph_rocks_cluster"],
+		[Vector3(8.4, 0.0, 21.8), 64.0, 1.15, "ph_rocks_cluster"],
+	]:
+		_place_biome(str(rk[3]), rk[0], float(rk[1]), Vector3(2.4, 1.4, 2.2), false, float(rk[2]), false)
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 40499
+	# Dense lush swamp canopy wrapping the perimeter + 10 marsh island trees
+	for i in range(108):
+		var a := float(i) * (TAU / 108.0) + rng.randf_range(-0.08, 0.08)
+		var rd := rng.randf_range(0.0, 1.0)
+		var tx := cos(a) * lerpf(arena_half_w - 3.5, arena_half_w + 17.0, rd)
+		var tz := sin(a) * lerpf(arena_half_d - 2.0, arena_half_d + 13.5, rd)
+		if absf(tx) < 33.5 and absf(tz) < 23.0:
+			continue
+		if tz > arena_half_d + 0.5 and absf(tx) < 28.0:
+			continue
+		var ty := _outer_hill_y(tx, tz, arena_half_w, arena_half_d) - 0.35
+		var pick := "ph_swamp_tree" if (i % 3 != 0) else ("ph_fir_tree" if (i % 6 == 0) else "ph_swamp_gnarl_shrub")
+		var sc := rng.randf_range(0.95, 1.48) if pick == "ph_swamp_tree" else rng.randf_range(1.05, 1.55)
+		if pick == "ph_fir_tree":
+			_place_ww(pick, Vector3(tx, ty, tz), rng.randf_range(0.0, 360.0), Vector3.ONE, false, 1.0, true, rng.randf_range(0.88, 1.25))
+		else:
+			_place_biome(pick, Vector3(tx, ty, tz), rng.randf_range(0.0, 360.0), Vector3.ONE, true, sc)
+
+	# Interior swamp marsh trees (non-colliding canopy framing the water flanks!)
+	for mt in [
+		Vector3(-23.5, 0.0, -17.5), Vector3(23.5, 0.0, 17.5), Vector3(-28.0, 0.0, 13.5),
+		Vector3(28.5, 0.0, -13.5), Vector3(-6.8, 0.0, 19.5), Vector3(7.2, 0.0, -21.0),
+		Vector3(-33.0, 0.0, -2.5), Vector3(33.5, 0.0, 3.0),
+	]:
+		_place_biome("ph_swamp_tree", mt, rng.randf_range(0.0, 360.0), Vector3.ONE, true, rng.randf_range(0.92, 1.25))
+
+	# Lush swamp ferns, broadleafs & shrubs along water banks
+	for i in range(44):
+		var sx := rng.randf_range(-arena_half_w + 4.0, arena_half_w - 4.0)
+		var sz := rng.randf_range(-arena_half_d + 4.0, arena_half_d - 4.0)
+		if Vector2(sx, sz).length() < 6.5:
+			continue
+		var r := i % 4
+		var b_id := "ph_fern_cluster" if r == 0 else ("ph_swamp_broadleaf" if r == 1 else ("ph_swamp_bush" if r == 2 else "ph_swamp_gnarl_shrub"))
+		var b_sc := rng.randf_range(1.1, 1.85) if r < 2 else rng.randf_range(0.75, 1.15)
+		_place_biome(b_id, Vector3(sx, 0.0, sz), rng.randf_range(0.0, 360.0), Vector3.ONE, true, b_sc)
+
+
+# ===========================================================================
+# MAP 5: ALPINE SNOW (XXXXL 84m x 64m — High-Detail Snow Cabins + Sparse Conifers!)
+# ===========================================================================
+
+func _build_floor_alpine_snow() -> void:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode cull_back;
+uniform sampler2D tex_snow : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_snow_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_floor : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_rock : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+varying vec3 v_wp;
+float h21(vec2 p){p=fract(p*vec2(127.1,311.7));p+=dot(p,p+34.23);return fract(p.x*p.y);}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p),u=f*f*(3.0-2.0*f);return mix(mix(h21(i),h21(i+vec2(1,0)),u.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),u.x),u.y);}
+float fbm(vec2 p){float v=0.0,a=0.5;mat2 r=mat2(vec2(0.8,-0.6),vec2(0.6,0.8));for(int i=0;i<4;i++){v+=a*vn(p);p=r*p*2.02;a*=0.5;}return v;}
+float sds(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/dot(ba,ba),0.0,1.0);return length(pa-ba*h);}
+void vertex(){v_wp=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz;}
+void fragment(){
+	vec2 wp=v_wp.xz;
+	float n=fbm(wp*0.055), n2=fbm(wp*0.16+vec2(-4.2,7.1));
+	vec3 s1=texture(tex_snow,wp*0.10).rgb*vec3(0.86,0.91,0.98);
+	vec3 s2=texture(tex_floor,wp*0.14+vec2(0.31,0.57)).rgb*vec3(0.78,0.85,0.94);
+	vec3 rock=texture(tex_rock,wp*0.16).rgb*vec3(0.64,0.68,0.74);
+	vec3 alb=mix(s1,s2,smoothstep(0.28,0.76,n2)*0.70);
+	// Exposed alpine slate rock ridges near outer flanks
+	float edge_r=smoothstep(0.56,0.84,max(abs(wp.x)/42.0,abs(wp.y)/32.0)+n*0.24-0.14);
+	alb=mix(alb,rock,edge_r*0.62);
+	// Packed slushy tank-track trails linking the 3 alpine cabins
+	vec2 q=wp+vec2(sin(wp.y*0.08)*3.0,cos(wp.x*0.07)*2.6);
+	float d_rd=min(sds(q,vec2(-34.0,6.0),vec2(34.0,-6.0)),min(sds(q,vec2(-8.0,-22.0),vec2(10.0,22.0)),sds(q,vec2(-26.0,-16.0),vec2(26.0,16.0))));
+	float road_m=1.0-smoothstep(1.8,4.6,d_rd+(n2-0.5)*1.4);
+	alb=mix(alb,vec3(0.46,0.51,0.58),road_m*0.58);
+	// Glossy frozen glacial pond + icy meltwater pool!
+	float d_pond=length(wp-vec2(-10.5,-9.0))+(n2-0.5)*1.4-6.2;
+	float d_melt=length(wp-vec2(16.0,12.0))+(n2-0.5)*1.1-4.6;
+	float d_ice=min(d_pond,d_melt);
+	float ice_m=1.0-smoothstep(-0.6,0.7,d_ice);
+	float crack=smoothstep(0.48,0.53,abs(sin(wp.x*1.1+n*4.0)*cos(wp.y*0.9-n2*3.0)));
+	vec3 ice_col=mix(vec3(0.32,0.56,0.72),vec3(0.18,0.34,0.48),smoothstep(0.0,-3.8,d_ice))+vec3(0.28,0.34,0.40)*crack*0.35;
+	alb=mix(alb,ice_col,ice_m*0.92);
+	ALBEDO=alb*mix(0.88,1.04,n);
+	NORMAL_MAP=texture(tex_snow_n,wp*0.12).rgb;
+	NORMAL_MAP_DEPTH=mix(1.35,0.28,ice_m);
+	ROUGHNESS=mix(0.76,0.54,road_m*0.5);
+	ROUGHNESS=mix(ROUGHNESS,0.08,ice_m*0.92);
+	SPECULAR=mix(0.35,0.92,ice_m);
+	METALLIC=0.0;
+}
+"""
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter("tex_snow", load(BIOME_TEX_BASE + "snow_01_albedo.jpg") as Texture2D)
+	sm.set_shader_parameter("tex_snow_n", load(BIOME_TEX_BASE + "snow_01_normal.png") as Texture2D)
+	sm.set_shader_parameter("tex_floor", load(BIOME_TEX_BASE + "snow_floor_albedo.jpg") as Texture2D)
+	sm.set_shader_parameter("tex_rock", load(BIOME_TEX_BASE + "rock_face_03_albedo.jpg") as Texture2D)
+	_build_xxxxl_terrain_mesh(arena_half_w, arena_half_d, sm)
+
+
+func _build_alpine_snow_xxxxl() -> void:
+	_place("repair_bay_pad", Vector3(0.0, 0.0, 0.0), 0.0, Vector3.ONE, false, 1.0, true)
+	repair_pad_positions = [Vector3(0.0, 0.0, 0.0)]
+	supply_pad_positions = [Vector3(-22.0, 0.0, 10.0), Vector3(22.0, 0.0, -10.0)]
+	for sp in supply_pad_positions:
+		_place("supply_drop_pad", sp, 0.0, Vector3.ONE, false, 1.0, true)
+
+	# 3 Custom High-Detail Alpine Snow Log Cabins w/ warm glowing hearth lights contrasting cold blue snow!
+	_place_biome("alpine_snow_cabin", Vector3(11.5, 0.0, -13.2), -24.0, Vector3(6.2, 5.2, 5.6), false, 1.06)
+	_add_warm_lamp_pool(Vector3(9.8, 2.5, -10.0), Color("#ffad55"), 2.8, 16.0, false)
+	_place_biome("alpine_snow_cabin", Vector3(-16.5, 0.0, 13.8), 148.0, Vector3(6.2, 5.2, 5.6), false, 1.04)
+	_add_warm_lamp_pool(Vector3(-14.8, 2.5, 10.8), Color("#ffad55"), 2.8, 16.0, false)
+	_place_biome("alpine_snow_cabin", Vector3(-28.0, 0.0, -16.5), 42.0, Vector3(5.8, 4.9, 5.2), false, 0.96)
+	_add_warm_lamp_pool(Vector3(-25.8, 2.4, -14.2), Color("#ffad55"), 2.2, 13.0, false)
+
+	# Frost-tinted alpine boulders framing wide clean sniper/tank lanes
+	for rk in [
+		[Vector3(-4.0, 0.0, -18.5), 22.0, 1.35, "ph_boulder_a"],
+		[Vector3(24.5, 0.0, 5.0), -34.0, 1.45, "ph_boulder_b"],
+		[Vector3(-24.5, 0.0, -2.5), 55.0, 1.25, "ph_boulder_b"],
+		[Vector3(6.5, 0.0, 18.8), -18.0, 1.30, "ph_rocks_cluster"],
+		[Vector3(28.5, 0.0, -21.0), 12.0, 1.55, "ph_rocks_cluster"],
+		[Vector3(-31.5, 0.0, 19.5), -64.0, 1.40, "ph_boulder_a"],
+	]:
+		_place_biome(str(rk[3]), rk[0], float(rk[1]), Vector3(2.8, 1.6, 2.6), false, float(rk[2]), true)
+
+	# Military winter outpost cover: containers, bunker, tents, oil tins, sandbags & hedgehogs
+	_place("bunker_small", Vector3(2.0, 0.0, 14.5), 180.0, Vector3(3.0, 1.9, 3.0))
+	_place("shipping_container", Vector3(-4.5, 0.0, 7.2), 18.0, Vector3(3.0, 1.5, 1.5))
+	_place("shipping_container_open", Vector3(11.0, 0.0, 2.5), -14.0, Vector3(3.0, 1.5, 1.5))
+	_place_ext("tent_military", Vector3(28.5, 0.0, -15.5), -138.0, Vector3(4.8, 1.92, 4.4))
+	_place("fuel_storage_tank", Vector3(-19.5, 0.0, -19.5), 0.0, Vector3(3.0, 1.6, 1.5))
+	_place_ext("ph_barrel_stove", Vector3(7.2, 0.0, -8.8), 0.0, Vector3(0.62, 0.86, 0.62), true, 20.0)
+	_add_warm_lamp_pool(Vector3(7.2, 0.7, -8.8), Color("#ff7a22"), 1.6, 9.0, false)
+	for sb in [
+		[Vector3(-12.5, 0.0, 2.2), 68.0], [Vector3(14.0, 0.0, -3.5), -110.0],
+		[Vector3(3.5, 0.0, -10.5), 16.0], [Vector3(-6.2, 0.0, 17.5), -20.0],
+	]:
+		_place("sandbag_barricade", sb[0], float(sb[1]), Vector3(2.0, 0.72, 0.65), true, 20.0, false, true, true)
+	for hz in [Vector3(-17.5, 0.0, -4.5), Vector3(18.5, 0.0, 1.2), Vector3(-2.5, 0.0, -4.5)]:
+		_place("czech_hedgehog", hz, 30.0, Vector3(1.1, 1.0, 1.1), true, 20.0, false, true, true)
+
+	# SPARSE conifers ONLY (~30 outer rim — zero leafy green swamp/broadleaf bushes!)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 80877
+	for i in range(34):
+		var a := float(i) * (TAU / 34.0) + rng.randf_range(-0.14, 0.14)
+		var rd := rng.randf_range(0.08, 1.0)
+		var tx := cos(a) * lerpf(arena_half_w - 2.0, arena_half_w + 15.0, rd)
+		var tz := sin(a) * lerpf(arena_half_d - 1.0, arena_half_d + 12.0, rd)
+		if absf(tx) < 35.0 and absf(tz) < 24.0:
+			continue
+		if tz > arena_half_d + 0.5 and absf(tx) < 26.0:
+			continue
+		var ty := _outer_hill_y(tx, tz, arena_half_w, arena_half_d) - 0.25
+		if i % 3 == 0:
+			_place_biome("ph_pine_sapling_2k", Vector3(tx, ty, tz), rng.randf_range(0.0, 360.0), Vector3.ONE, true, rng.randf_range(0.95, 1.38))
+		else:
+			_place_ww("ph_fir_tree" if (i % 2 == 0) else "ph_pine_tree", Vector3(tx, ty, tz), rng.randf_range(0.0, 360.0), Vector3.ONE, false, 1.0, true, rng.randf_range(0.85, 1.25))

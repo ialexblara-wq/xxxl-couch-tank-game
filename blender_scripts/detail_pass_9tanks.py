@@ -11,6 +11,7 @@ Run inside Blender 5.3 via MCP:
   dp.render_contact_sheets()
 """
 
+import tempfile
 import os
 import math
 import bpy
@@ -23,8 +24,8 @@ try:
 except Exception:
     HAS_NP = False
 
-TANKS_DIR = r"C:\Users\ialex\.gemini\antigravity\scratch\tank_game_3d\godot_project\assets\tanks"
-PREV_DIR = r"C:\Users\ialex\.gemini\antigravity\scratch\tank_game_3d\assets\previews"
+TANKS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'godot_project', 'assets', 'tanks')
+PREV_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'assets', 'previews')
 os.makedirs(PREV_DIR, exist_ok=True)
 
 
@@ -1175,7 +1176,7 @@ BUILDERS = [
 ]
 
 
-SRC_PRE_DIR = r"C:\Users\ialex\.gemini\antigravity\brain\9cc34bb7-e67f-4619-8d22-a913345dec50\scratch\tanks_pre_detail"
+SRC_PRE_DIR = os.path.join(tempfile.gettempdir(), 'scratch', 'tanks_pre_detail')
 
 
 def upgrade_one(name, fn):

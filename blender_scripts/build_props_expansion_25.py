@@ -7,7 +7,7 @@
   4. Harbor / Lane Set (5 GLBs)
 
 Exports directly into:
-  C:\\Users\\ialex\\.gemini\\antigravity\\scratch\\tank_game_3d\\assets\\props\\expansion\\
+  <repo>/assets\\props\\expansion\\
 And renders 4 contact sheets into assets/previews/exp25_sheet_{1..4}.png.
 
 Standards:

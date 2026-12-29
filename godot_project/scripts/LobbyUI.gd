@@ -264,23 +264,14 @@ func _build_ui() -> void:
 	_cards_grid.add_theme_constant_override("v_separation", 14)
 	scroll.add_child(_cards_grid)
 
-	# Match Mode + Map + Option Pill Bar
+	# Match Mode + Option Pill Bar (Row 1)
 	var mode_bar := HBoxContainer.new()
-	mode_bar.add_theme_constant_override("separation", 12)
+	mode_bar.add_theme_constant_override("separation", 10)
 	pv.add_child(mode_bar)
 
 	_mode_pills_row = HBoxContainer.new()
 	_mode_pills_row.add_theme_constant_override("separation", 6)
 	mode_bar.add_child(_mode_pills_row)
-
-	var map_sep := Label.new()
-	map_sep.text = "|"
-	map_sep.add_theme_color_override("font_color", Color(1, 1, 1, 0.25))
-	mode_bar.add_child(map_sep)
-
-	_map_pills_row = HBoxContainer.new()
-	_map_pills_row.add_theme_constant_override("separation", 6)
-	mode_bar.add_child(_map_pills_row)
 
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -289,6 +280,21 @@ func _build_ui() -> void:
 	_opt_pills_row = HBoxContainer.new()
 	_opt_pills_row.add_theme_constant_override("separation", 6)
 	mode_bar.add_child(_opt_pills_row)
+
+	# Dedicated Map Selector Row (fits all 6 maps cleanly at 1280x720!)
+	var map_bar := HBoxContainer.new()
+	map_bar.add_theme_constant_override("separation", 8)
+	pv.add_child(map_bar)
+
+	var map_lbl := Label.new()
+	map_lbl.text = "Map:"
+	map_lbl.add_theme_font_size_override("font_size", 14)
+	map_lbl.add_theme_color_override("font_color", Color("#94a3b8"))
+	map_bar.add_child(map_lbl)
+
+	_map_pills_row = HBoxContainer.new()
+	_map_pills_row.add_theme_constant_override("separation", 6)
+	map_bar.add_child(_map_pills_row)
 
 	# Customizable Ticket / Score Limit SpinBox + Team Count + Per-Team Bot Controls
 	_team_bar = HBoxContainer.new()
@@ -411,6 +417,8 @@ func _refresh_mode_bar() -> void:
 			["FOREST", GameManager.MapId.FOREST_SAWMILL],
 			["OUTPOST", GameManager.MapId.OUTPOST_BASTION],
 			["RAIL YARD", GameManager.MapId.RAIL_YARD],
+			["SWAMP", GameManager.MapId.BAYOU_SWAMP],
+			["SNOW", GameManager.MapId.ALPINE_SNOW],
 			["INDUSTRIAL", GameManager.MapId.INDUSTRIAL_YARD],
 		]
 		for mp in maps:
@@ -526,9 +534,10 @@ func _refresh_qr() -> void:
 	var url := NetworkManager.get_join_url()
 	_url_label.text = url
 	_qr_rect.texture = QrGenerator.make_texture(url, 10, 3)
-	_status_label.text = "HTTP :%d (%s)  ·  WS :%d (%s)  ·  10 Tanks Ready" % [
+	_status_label.text = "HTTP :%d (%s)  ·  WS :%d (%s)  ·  %d Tanks Ready" % [
 		NetworkManager.HTTP_PORT, "ON" if NetworkManager.http_ok else "ERR",
 		NetworkManager.WS_PORT, "ON" if NetworkManager.ws_ok else "ERR",
+		GameManager.TANK_ROSTER.size(),
 	]
 
 

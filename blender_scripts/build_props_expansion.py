@@ -7,7 +7,7 @@ Matches existing 14-piece kit and polished 10-tank art direction:
   - Origin (0, 0, 0) strictly at bottom-center (Z = 0) on a 1m / 1-tile grid
 
 Exports all GLBs into:
-  C:\\Users\\ialex\\.gemini\\antigravity\\scratch\\tank_game_3d\\assets\\props\\
+  <repo>/assets\\props\\
 """
 
 import math

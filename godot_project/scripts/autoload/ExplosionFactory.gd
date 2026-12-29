@@ -473,6 +473,22 @@ func _get_ability_icon_tex(tank_id: String, is_ultra: bool) -> Texture2D:
 		fill_circle.call(cx, 54.0, 16.0, tc)
 		fill_rect.call(40, 34, 16, 20, tc)
 		fill_circle.call(cx, 32.0, 8.0, tc)
+	elif tank_id == "titan":
+		# Heavy APS Shield / Shtora Crimson Eyes
+		var sc := Color("#38bdf8") if not is_ultra else Color("#ef4444")
+		fill_circle.call(cx, cy, 24.0, sc)
+		fill_circle.call(cx, cy, 17.0, bg)
+		fill_circle.call(cx - 8.0, cy, 5.5, Color("#ef4444"))
+		fill_circle.call(cx + 8.0, cy, 5.5, Color("#ef4444"))
+	elif tank_id == "gepard":
+		# Twin Flak Radar Sweep Dish
+		var gc := Color("#38bdf8")
+		fill_circle.call(cx, cy, 22.0, gc)
+		fill_circle.call(cx, cy, 16.0, bg)
+		fill_circle.call(cx, cy, 10.0, gc)
+		fill_circle.call(cx, cy, 5.0, bg)
+		fill_rect.call(46, 22, 4, 28, Color("#e0f2fe"))
+		fill_rect.call(46, 46, 26, 4, Color("#e0f2fe"))
 	else:
 		# Burster: twin/quad missile silhouette!
 		fill_rect.call(28, 34, 10, 30, Color("#ef4444"))

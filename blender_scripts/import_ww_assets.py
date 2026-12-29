@@ -4,6 +4,7 @@ Poly Haven grass/concrete/road PBR sets + lush tree/grass/shrub/rock foliage
 (Blender 5.3.1 -> Godot 4.8).
 """
 
+import tempfile
 import json
 import os
 import re
@@ -18,11 +19,11 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 import import_downloads_mit as idm
 
-DL = r"C:\Users\ialex\Downloads"
-PROJ = r"C:\Users\ialex\.gemini\antigravity\scratch\tank_game_3d\godot_project"
+DL = os.path.join(os.path.expanduser("~"), "Downloads")
+PROJ = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'godot_project')
 OUT_WW = os.path.join(PROJ, "assets", "ww_pack")
 OUT_TEX = os.path.join(PROJ, "assets", "textures", "polyhaven")
-TMP = r"C:\Users\ialex\.gemini\antigravity\brain\9cc34bb7-e67f-4619-8d22-a913345dec50\scratch\ww_tmp"
+TMP = os.path.join(tempfile.gettempdir(), 'scratch', 'ww_tmp')
 os.makedirs(OUT_WW, exist_ok=True)
 os.makedirs(OUT_TEX, exist_ok=True)
 os.makedirs(TMP, exist_ok=True)
