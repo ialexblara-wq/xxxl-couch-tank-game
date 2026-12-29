@@ -7,9 +7,11 @@ godot_project/last_launch.log
 *.tmp
 *.log
 
-# Auto-extracted glTF sidecar textures (Godot re-extracts these from the embedded .glb files on import)
+# Auto-extracted glTF sidecar textures (Godot re-extracts or embeds directly from .glb)
 godot_project/assets/**/*.png
 godot_project/assets/**/*.png.import
+godot_project/assets/**/*.jpg
+godot_project/assets/**/*.jpg.import
 godot_project/assets/**/*.glb.import
 # Keep our curated 85/15 photorealistic PBR & VFX textures!
 !godot_project/assets/textures/realism/*.png
