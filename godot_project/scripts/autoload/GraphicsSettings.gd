@@ -5,6 +5,7 @@ extends Node
 
 signal tier_changed(tier: int)
 signal split_sfx_changed(enabled: bool)
+signal cam_mode_changed(frame_bots: bool)
 
 enum Tier { NO_LIGHTING, LOW, MEDIUM, HIGH, ULTRA, PC_KILLER }
 
@@ -25,6 +26,7 @@ const DEFAULT_TIER: int = Tier.ULTRA
 var current_tier: int = DEFAULT_TIER
 var max_dynamic_lights: int = 12
 var split_phone_sfx: bool = true
+var frame_bots_in_camera: bool = false
 
 
 func _ready() -> void:
@@ -39,9 +41,11 @@ func load_settings() -> void:
 		var saved: int = int(cfg.get_value(CFG_SECTION, CFG_KEY, DEFAULT_TIER))
 		current_tier = clampi(saved, Tier.NO_LIGHTING, Tier.PC_KILLER)
 		split_phone_sfx = bool(cfg.get_value("audio", "split_phone_sfx", true))
+		frame_bots_in_camera = bool(cfg.get_value("camera", "frame_bots", false))
 	else:
 		current_tier = DEFAULT_TIER
 		split_phone_sfx = true
+		frame_bots_in_camera = false
 
 
 func save_settings() -> void:
@@ -49,7 +53,14 @@ func save_settings() -> void:
 	cfg.load(SETTINGS_PATH) # Preserve any other sections if present
 	cfg.set_value(CFG_SECTION, CFG_KEY, current_tier)
 	cfg.set_value("audio", "split_phone_sfx", split_phone_sfx)
+	cfg.set_value("camera", "frame_bots", frame_bots_in_camera)
 	cfg.save(SETTINGS_PATH)
+
+
+func set_frame_bots_in_camera(enabled: bool) -> void:
+	frame_bots_in_camera = enabled
+	save_settings()
+	cam_mode_changed.emit(frame_bots_in_camera)
 
 
 func set_split_phone_sfx(enabled: bool) -> void:
@@ -148,8 +159,8 @@ func get_tier_spec(tier: int) -> Dictionary:
 				"blend_splits": true, "shadow_normal_bias": 1.7, "shadow_bias": 0.04,
 				"shadow_max_dist": 66.0, "shadow_fade_start": 0.86,
 				"shadow_atlas": 4096, "shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM,
-				"shadow_blur": 1.05, "specular": 1.0,
-				"sun_energy": 2.05, "rim_energy": 0.40, "ambient_energy": 0.46,
+				"shadow_blur": 0.92, "specular": 1.0,
+				"sun_energy": 2.95, "rim_energy": 0.42, "ambient_energy": 0.44,
 				"voxel_gi": true, "voxel_gi_high": false,
 				"sdfgi": false, "sdfgi_cascades": 4, "sdfgi_cell": 0.42, "sdfgi_energy": 1.0, "sdfgi_bounce": 0.5,
 				"ssao": true, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_MEDIUM, "ssao_radius": 0.95, "ssao_intensity": 1.75, "ssao_power": 1.40, "ssao_detail": 0.6,
@@ -171,8 +182,8 @@ func get_tier_spec(tier: int) -> Dictionary:
 				"blend_splits": true, "shadow_normal_bias": 1.45, "shadow_bias": 0.032,
 				"shadow_max_dist": 62.0, "shadow_fade_start": 0.87,
 				"shadow_atlas": 8192, "shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_HIGH,
-				"shadow_blur": 1.15, "specular": 1.0,
-				"sun_energy": 2.30, "rim_energy": 0.34, "ambient_energy": 0.34,
+				"shadow_blur": 0.90, "specular": 1.0,
+				"sun_energy": 3.20, "rim_energy": 0.40, "ambient_energy": 0.36,
 				"voxel_gi": true, "voxel_gi_high": true,
 				"sdfgi": true, "sdfgi_cascades": 4, "sdfgi_cell": 0.35, "sdfgi_energy": 1.15, "sdfgi_bounce": 0.62,
 				"ssao": true, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_HIGH, "ssao_radius": 0.82, "ssao_intensity": 2.15, "ssao_power": 1.50, "ssao_detail": 0.72,
@@ -194,8 +205,8 @@ func get_tier_spec(tier: int) -> Dictionary:
 				"blend_splits": true, "shadow_normal_bias": 1.15, "shadow_bias": 0.024,
 				"shadow_max_dist": 56.0, "shadow_fade_start": 0.88,
 				"shadow_atlas": 16384, "shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_ULTRA,
-				"shadow_blur": 0.82, "specular": 1.0,
-				"sun_energy": 2.55, "rim_energy": 0.24, "ambient_energy": 0.22,
+				"shadow_blur": 0.68, "specular": 1.0,
+				"sun_energy": 3.45, "rim_energy": 0.32, "ambient_energy": 0.28,
 				"voxel_gi": true, "voxel_gi_high": true,
 				"sdfgi": true, "sdfgi_cascades": 6, "sdfgi_cell": 0.22, "sdfgi_energy": 1.32, "sdfgi_bounce": 0.78,
 				"ssao": true, "ssao_quality": RenderingServer.ENV_SSAO_QUALITY_ULTRA, "ssao_radius": 0.62, "ssao_intensity": 2.85, "ssao_power": 1.65, "ssao_detail": 0.85,
@@ -204,8 +215,8 @@ func get_tier_spec(tier: int) -> Dictionary:
 				"fog_enabled": true, "fog_density": 0.0018, "fog_begin": 48.0, "fog_end": 128.0, "fog_aerial": 0.12,
 				"vol_fog": true, "vol_fog_density": 0.0022, "vol_fog_length": 96.0, "vol_fog_aniso": 0.72, "vol_fog_ambient": 0.18,
 				"glow": true, "glow_intensity": 0.34, "glow_bloom": 0.11,
-				"tonemap": Environment.TONE_MAPPER_AGX, "tonemap_white": 4.2, "tonemap_exposure": 1.06,
-				"adjust": true, "contrast": 1.11, "saturation": 1.06,
+				"tonemap": Environment.TONE_MAPPER_AGX, "tonemap_white": 4.6, "tonemap_exposure": 1.12,
+				"adjust": true, "contrast": 1.14, "saturation": 1.10,
 				"local_shadows_key": true, "local_shadows_all": true,
 				"refl_probe": true, "refl_live": true,
 				"msaa": Viewport.MSAA_4X, "deband": true,

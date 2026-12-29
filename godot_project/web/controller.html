@@ -177,10 +177,10 @@
   .lbl-row { display: flex; justify-content: space-between; font-size: 10px; font-weight: 800; color: var(--muted); letter-spacing: 0.6px; }
   #hp-bar {
     height: 30px; border: 3px solid var(--red); border-radius: 9px;
-    background: #140808; display: flex; overflow: hidden; padding: 2px; gap: 3px;
+    background: #140808; display: flex; overflow: hidden; padding: 2px; gap: 2px;
   }
   .hp-pip {
-    flex: 1; background: #ef4444; border-radius: 4px; transition: opacity 0.12s ease;
+    flex: 1; background: #ef4444; border-radius: 3px; transition: opacity 0.12s ease;
   }
   .hp-pip.empty { opacity: 0.14; }
 
@@ -376,6 +376,24 @@
   #cli-right {
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
   }
+  #cli-modal {
+    background: repeating-linear-gradient(0deg, rgba(0,22,8,0.96) 0px, rgba(0,22,8,0.96) 2px, rgba(0,34,12,0.96) 3px);
+  }
+  #cli-log {
+    border: 1px solid rgba(57,255,117,0.45); border-radius: 8px; padding: 10px;
+    background: rgba(2,14,6,0.92); color: #5dff8a; font-family: monospace; font-size: 12px;
+    box-shadow: inset 0 0 18px rgba(34,197,94,0.18); white-space: pre-wrap;
+  }
+  #phone-team-bar {
+    display: none; gap: 6px; justify-content: center; flex-wrap: wrap; padding: 4px 10px;
+  }
+  #phone-team-bar.show { display: flex; }
+  .tpill {
+    border: 2px solid rgba(255,255,255,0.22); border-radius: 999px;
+    background: rgba(15,23,42,0.85); color: #f8fafc; font-weight: 800; font-size: 12px;
+    padding: 5px 14px; cursor: pointer; letter-spacing: 0.6px;
+  }
+  .tpill.active { color: #090d14; box-shadow: 0 0 12px currentColor; }
   #radar-canvas {
     border: 2px solid #22c55e; border-radius: 8px; background: #041309;
     box-shadow: 0 0 18px rgba(34,197,94,0.28);
@@ -433,6 +451,7 @@
 
 <div id="top-utils">
   <button class="pill" id="shop-open-btn" type="button">SHOP $100</button>
+  <button class="pill" id="cancel-opt-btn" type="button">CANCEL: ON</button>
   <button class="pill" id="phone-sfx-btn" type="button">SFX ON</button>
   <button class="pill" id="ctrl-mode-btn" type="button">PRO</button>
   <span class="pill"><span id="conn-dot"></span><span id="conn-text">WS</span></span>
@@ -446,6 +465,7 @@
     <div style="font-size:12px;color:var(--muted);font-weight:700">PICK YOUR TANK</div>
     <button id="ready-btn" type="button">READY UP</button>
   </div>
+  <div id="phone-team-bar"></div>
   <div id="host-bar">
     <div class="host-pills">
       <button type="button" class="hpill" data-mode="lts">LTS</button>
@@ -636,8 +656,9 @@
     </div>
   </div>
   <div id="cli-right">
-    <div style="font-size:11px;letter-spacing:1px;">TAP SECTOR TO FIRE AIR VOLLEY</div>
-    <canvas id="radar-canvas" width="320" height="240"></canvas>
+    <div id="cli-hdr" style="font-size:11px;letter-spacing:1.4px;font-weight:800;color:#4ade80;">[SAT-LINK] 20-MISSILE AIR VOLLEY — TAP SECTOR</div>
+    <canvas id="radar-canvas" width="360" height="270"></canvas>
+    <div id="cli-coords" style="font-size:11px;font-family:monospace;color:#86efac;">SECTOR: STANDBY · SALVO: 20x GUIDED</div>
   </div>
 </div>
 
@@ -678,6 +699,15 @@
   const cancelChip = el('cancel-chip');
   const ctrlModeBtn = el('ctrl-mode-btn');
   const phoneSfxBtn = el('phone-sfx-btn');
+  const cancelOptBtn = el('cancel-opt-btn');
+  const phoneTeamBar = el('phone-team-bar');
+  const cliCoords = el('cli-coords');
+  let allowCancelZone = (localStorage.getItem('tank_allow_cancel') !== 'off');
+  function applyCancelOptUI() {
+    cancelOptBtn.textContent = allowCancelZone ? 'CANCEL: ON' : 'CANCEL: OFF';
+    cancelOptBtn.style.opacity = allowCancelZone ? '1' : '0.6';
+  }
+  applyCancelOptUI();
   const shopOpenBtn = el('shop-open-btn');
   const shopModal = el('shop-modal');
   const shopHdr = el('shop-hdr');
@@ -771,9 +801,38 @@
     try { if (navigator.vibrate) navigator.vibrate(pattern); } catch (_) {}
   }
 
+  function renderTeamPicker(s) {
+    const isTeam = !!s.is_team_mode;
+    phoneTeamBar.classList.toggle('show', isTeam);
+    if (!isTeam) return;
+    const cnt = Math.max(2, Math.min(4, Number(s.team_count || 2)));
+    const myTeam = Number(s.team_id || 0);
+    const names = ['RED', 'BLUE', 'PURPLE', 'YELLOW'];
+    const cols = ['#ef4444', '#3b82f6', '#a855f7', '#facc15'];
+    phoneTeamBar.innerHTML = '';
+    for (let i = 0; i < cnt; i++) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'tpill' + (i === myTeam ? ' active' : '');
+      let lbl = names[i];
+      if (s.mode === 'conquest') lbl += (i === Number(s.conquest_attack_team || 0) ? ' (ATK)' : ' (DEF)');
+      b.textContent = lbl;
+      b.style.borderColor = cols[i];
+      b.style.color = (i === myTeam) ? '#090d14' : cols[i];
+      if (i === myTeam) b.style.background = cols[i];
+      b.addEventListener('click', () => {
+        vibrate(18);
+        send({ type: 'set_team', team_id: i });
+      });
+      phoneTeamBar.appendChild(b);
+    }
+  }
+
   function renderRoster() {
     tankGrid.innerHTML = '';
     roster.forEach((t) => {
+      const hpPct = Math.round(((Number(t.max_hp || 10)) / 12) * 100);
+      const spdPct = Math.round(((Number(t.speed || 7.2)) / 9.6) * 100);
       const card = document.createElement('button');
       card.type = 'button';
       card.className = 'tank-card' + (t.id === selectedTank ? ' selected' : '');
@@ -782,6 +841,12 @@
           <div class="tank-swatch" style="background:${t.accent}"></div>
           <div class="tank-name">${t.name}</div>
           <div class="tank-role">${t.role} · ${t.max_hp} HP</div>
+          <div style="margin-top:4px;font-size:9px;color:#cbd5e1;line-height:1.25;">
+            <div style="display:flex;align-items:center;gap:4px;"><span style="width:24px;">HP</span><span style="flex:1;height:5px;background:#0f172a;border-radius:3px;overflow:hidden;"><span style="display:block;height:100%;width:${hpPct}%;background:#ef4444;"></span></span></div>
+            <div style="display:flex;align-items:center;gap:4px;margin-top:2px;"><span style="width:24px;">SPD</span><span style="flex:1;height:5px;background:#0f172a;border-radius:3px;overflow:hidden;"><span style="display:block;height:100%;width:${spdPct}%;background:#38bdf8;"></span></span></div>
+            <div style="margin-top:3px;opacity:0.9;"><b>S:</b> ${t.super_desc || t.super_name || ''}</div>
+            <div style="color:#d8b4fe;opacity:0.95;"><b>U:</b> ${t.ultra_desc || t.ultra_name || ''}</div>
+          </div>
         </div>
         <div class="tank-meta">${t.special_ammo}</div>
       `;
@@ -913,8 +978,9 @@
     isReady = !!s.ready;
     readyBtn.textContent = isReady ? 'READY ✓' : 'READY UP';
     readyBtn.classList.toggle('is-ready', isReady);
+    renderTeamPicker(s);
 
-    renderHp(s.hp ?? 4, s.max_hp ?? 4);
+    renderHp(s.hp ?? 10, s.max_hp ?? 10);
     if (prevHp >= 0 && s.hp < prevHp) vibrate([40, 30, 60]);
     prevHp = s.hp;
 
@@ -1088,40 +1154,70 @@
     drawRadar();
   });
 
+  let radarSweepAng = 0, radarSweepAnim = null;
   function openCliModal(aw, ad) {
-    radarArenaW = aw || 48; radarArenaD = ad || 36;
+    radarArenaW = aw || 80; radarArenaD = ad || 60;
     cliModal.classList.add('open');
     cliLog.textContent = '';
+    if (cliCoords) cliCoords.textContent = `SECTOR: STANDBY · SALVO: 20x GUIDED (${Number(cliRad.value).toFixed(1)}m)`;
     const script = [
-      '> AUTHENTICATING...',
-      '> LOCKING UPLINK...',
-      '> CMD: Air Volley',
-      '> SELECT TARGET SECTOR'
+      'root@burster-sat:~$ auth --key=ORBIT-77',
+      '> UPLINK ESTABLISHED [LAT: 14ms]',
+      '> ARMED: 4x5 AIR VOLLEY (20 MISSILES)',
+      '> AWAITING RADAR TARGET TAP_'
     ].join('\n');
     let idx = 0;
     if (cliTypingTimer) clearInterval(cliTypingTimer);
     cliTypingTimer = setInterval(() => {
-      cliLog.textContent = script.slice(0, idx) + (idx < script.length ? '_' : '');
-      beep(1250 + (idx % 3) * 90, 0.025);
+      cliLog.textContent = script.slice(0, idx) + (idx < script.length ? '█' : '');
+      beep(1250 + (idx % 3) * 90, 0.022);
       idx += 4;
       if (idx > script.length) {
         clearInterval(cliTypingTimer);
         cliTypingTimer = null;
         cliLog.textContent = script;
       }
-    }, 24);
+    }, 22);
+    if (radarSweepAnim) clearInterval(radarSweepAnim);
+    radarSweepAnim = setInterval(() => {
+      if (!cliModal.classList.contains('open')) { clearInterval(radarSweepAnim); radarSweepAnim = null; return; }
+      radarSweepAng = (radarSweepAng + 0.09) % (Math.PI * 2);
+      drawRadar();
+    }, 45);
     drawRadar();
     vibrate([40, 30, 60]);
   }
 
   function drawRadar() {
     const w = radarCanvas.width, h = radarCanvas.height;
-    rctx.fillStyle = '#041309';
+    rctx.fillStyle = '#031108';
     rctx.fillRect(0, 0, w, h);
-    rctx.strokeStyle = 'rgba(57,255,117,0.18)';
+    // Range rings & compass crosshairs
+    const cx = w * 0.5, cy = h * 0.5;
+    rctx.strokeStyle = 'rgba(57,255,117,0.16)';
     rctx.lineWidth = 1;
     for (let x = 0; x <= w; x += w / 8) { rctx.beginPath(); rctx.moveTo(x, 0); rctx.lineTo(x, h); rctx.stroke(); }
     for (let y = 0; y <= h; y += h / 6) { rctx.beginPath(); rctx.moveTo(0, y); rctx.lineTo(w, y); rctx.stroke(); }
+    for (const frac of [0.22, 0.42]) {
+      rctx.beginPath(); rctx.arc(cx, cy, Math.min(w, h) * frac, 0, Math.PI * 2); rctx.stroke();
+    }
+    // Rotating phosphor sweep line
+    const sx = cx + Math.cos(radarSweepAng) * w * 0.65;
+    const sy = cy + Math.sin(radarSweepAng) * h * 0.65;
+    const grad = rctx.createLinearGradient(cx, cy, sx, sy);
+    grad.addColorStop(0, 'rgba(74,222,128,0.05)');
+    grad.addColorStop(1, 'rgba(74,222,128,0.65)');
+    rctx.strokeStyle = grad;
+    rctx.lineWidth = 2.5;
+    rctx.beginPath(); rctx.moveTo(cx, cy); rctx.lineTo(sx, sy); rctx.stroke();
+
+    // Compass labels
+    rctx.fillStyle = 'rgba(134,239,172,0.75)';
+    rctx.font = 'bold 11px monospace';
+    rctx.fillText('N', cx - 4, 13);
+    rctx.fillText('S', cx - 4, h - 6);
+    rctx.fillText('W', 6, cy + 4);
+    rctx.fillText('E', w - 14, cy + 4);
 
     const toPx = (wx, wz) => [((wx / radarArenaW) + 0.5) * w, ((wz / radarArenaD) + 0.5) * h];
     // Major cover footprints
@@ -1148,11 +1244,12 @@
     const wx = (nx - 0.5) * radarArenaW;
     const wz = (ny - 0.5) * radarArenaD;
     const rad = Number(cliRad.value);
-    cliLog.textContent += `\n> TARGET LOCKED [${wx.toFixed(1)}, ${wz.toFixed(1)}] — INBOUND`;
+    if (cliCoords) cliCoords.textContent = `LOCKED: [${wx.toFixed(1)}, ${wz.toFixed(1)}] · 20 MISSILES INBOUND!`;
+    cliLog.textContent += `\n> TGT [${wx.toFixed(1)}, ${wz.toFixed(1)}] RAD ${rad.toFixed(1)}m\n> FIRING 4x5 SALVO (20 SHOTS)...`;
     beep(980, 0.07); setTimeout(() => beep(1320, 0.1), 70);
     vibrate([60, 30, 90, 30, 120]);
     send({ type: 'air_volley_target', x: Number(wx.toFixed(1)), z: Number(wz.toFixed(1)), radius: rad });
-    setTimeout(() => { cliModal.classList.remove('open'); }, 520);
+    setTimeout(() => { cliModal.classList.remove('open'); if (radarSweepAnim) { clearInterval(radarSweepAnim); radarSweepAnim = null; } }, 520);
   }
   radarCanvas.addEventListener('touchstart', (e) => {
     e.preventDefault();
@@ -1286,6 +1383,12 @@
     if (phoneSfxOn) beep(660, 0.08, 0.08);
     vibrate(14);
   });
+  cancelOptBtn.addEventListener('click', () => {
+    allowCancelZone = !allowCancelZone;
+    localStorage.setItem('tank_allow_cancel', allowCancelZone ? 'on' : 'off');
+    applyCancelOptUI();
+    vibrate(14);
+  });
   shopOpenBtn.addEventListener('click', () => {
     shopModal.classList.add('open');
     vibrate(16);
@@ -1408,7 +1511,7 @@
       abilityCancel = false;
       acx = cx; acy = cy;
       btn.classList.add('dragging');
-      cancelChip.classList.add('show');
+      if (allowCancelZone) cancelChip.classList.add('show');
       updateAim(clientX, clientY);
       vibrate(18);
       return true;
@@ -1423,22 +1526,31 @@
       abilityAimY = dist > 2 ? (dy / dist) * norm : 0;
       thumb.style.transform = `translate(${abilityAimX * 34}px, ${abilityAimY * 34}px)`;
 
-      // Check drag back to deadzone OR over CANCEL chip
-      const cr = cancelChip.getBoundingClientRect();
-      const overCancel = clientX >= cr.left - 8 && clientX <= cr.right + 8 && clientY >= cr.top - 8 && clientY <= cr.bottom + 8;
-      abilityCancel = overCancel || (abilityDraggedOut && norm < 0.28);
+      // Respect friend's CANCEL: ON / OFF toggle!
+      if (allowCancelZone) {
+        const cr = cancelChip.getBoundingClientRect();
+        const overCancel = clientX >= cr.left - 8 && clientX <= cr.right + 8 && clientY >= cr.top - 8 && clientY <= cr.bottom + 8;
+        abilityCancel = overCancel || (abilityDraggedOut && norm < 0.28);
+      } else {
+        abilityCancel = false;
+      }
       btn.classList.toggle('cancel', abilityCancel);
       cancelChip.classList.toggle('hot', abilityCancel);
       inner.textContent = abilityCancel ? 'CANCEL' : (kind === 'ultra' ? 'ULTRA' : 'AIM');
     }
     function finishAim() {
-      const cancelled = abilityCancel;
+      const cancelled = allowCancelZone && abilityCancel;
       abilityAiming = false;
       btn.classList.remove('dragging', 'cancel');
       cancelChip.classList.remove('show', 'hot');
       thumb.style.transform = 'translate(0px, 0px)';
       inner.textContent = kind === 'ultra' ? 'ULTRA' : 'SUPER';
       if (!cancelled) {
+        // Quick-tap fallback: if finger barely dragged, fire along live right-stick turret aim!
+        if (Math.hypot(abilityAimX, abilityAimY) < 0.16 && Math.hypot(aimX, aimY) > 0.18) {
+          abilityAimX = aimX;
+          abilityAimY = aimY;
+        }
         pendingAbilityFire = true;
         pendingAbilityKind = kind;
         pendingAbilitySmart = false;
@@ -1611,9 +1723,6 @@
     pendingAbilitySmart = false;
   }, 33);
 
-  updateToggleLabels();
-  connect();
-})();
   let phoneFxTimer = null;
   function triggerPhoneFx(kind, durMs, label) {
     const ov = el('phone-fx-overlay');
@@ -1641,6 +1750,10 @@
     }
     phoneFxTimer = setTimeout(() => { ov.className = ''; bn.style.display = 'none'; }, Math.max(200, durMs));
   }
+
+  updateToggleLabels();
+  connect();
+})();
 </script>
 </body>
 </html>

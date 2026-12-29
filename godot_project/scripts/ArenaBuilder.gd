@@ -90,6 +90,131 @@ func rebuild_map(map_id: int) -> void:
 	_build_ground_clutter(map_id)
 	_define_spawn_points()
 	GraphicsSettings.apply_current_settings()
+	call_deferred("rebuild_nav_grid")
+
+
+const NAV_CELL := 2.0
+var _astar: AStarGrid2D
+var _nav_origin := Vector2.ZERO
+var _nav_size := Vector2i.ZERO
+var _nav_dirty := false
+
+
+func mark_nav_dirty() -> void:
+	_nav_dirty = true
+
+
+func rebuild_nav_grid() -> void:
+	_nav_dirty = false
+	var w_cells := int(ceilf((arena_half_w * 2.0) / NAV_CELL))
+	var d_cells := int(ceilf((arena_half_d * 2.0) / NAV_CELL))
+	_nav_origin = Vector2(-arena_half_w, -arena_half_d)
+	_nav_size = Vector2i(w_cells, d_cells)
+	_astar = AStarGrid2D.new()
+	_astar.region = Rect2i(Vector2i.ZERO, _nav_size)
+	_astar.cell_size = Vector2(NAV_CELL, NAV_CELL)
+	_astar.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+	_astar.default_compute_heuristic = AStarGrid2D.HEURISTIC_OCTILE
+	_astar.default_estimate_heuristic = AStarGrid2D.HEURISTIC_OCTILE
+	_astar.update()
+	# Mark outer ring slightly unwalkable so bots stay clean of perimeter walls
+	for ix in range(w_cells):
+		_astar.set_point_solid(Vector2i(ix, 0), true)
+		_astar.set_point_solid(Vector2i(ix, d_cells - 1), true)
+	for iz in range(d_cells):
+		_astar.set_point_solid(Vector2i(0, iz), true)
+		_astar.set_point_solid(Vector2i(w_cells - 1, iz), true)
+	if _props_root == null:
+		return
+	for ch in _props_root.get_children():
+		if not (ch is DestructibleProp):
+			continue
+		var dp := ch as DestructibleProp
+		if dp.is_floor_pad or (dp.is_destructible and dp.state == 2):
+			continue
+		# Skip decorative non-colliding foliage/trees (collider_size == Vector3.ONE & is_floor_pad already skipped)
+		var ext := dp.collider_size * dp.scale * 0.5
+		if dp.prop_id in ["ph_tree_small", "ph_fir_tree", "ph_pine_tree", "ph_fir_sapling", "ph_shrub_02", "ph_shrub_04", "ph_grass_clump", "ph_moss_rock_b", "ph_moss_rock_c"]:
+			if dp.is_floor_pad:
+				continue
+		if not dp.custom_colliders.is_empty():
+			for cdef in dp.custom_colliders:
+				var csz: Vector3 = cdef.get("size", Vector3.ONE) * dp.scale
+				var coff: Vector3 = (cdef.get("offset", Vector3.ZERO) as Vector3) * dp.scale
+				var wc := dp.position + coff.rotated(Vector3.UP, dp.rotation.y)
+				_mark_rect_solid(wc, Vector2(csz.x, csz.z) * 0.5, dp.rotation.y)
+		elif ext.y > 0.35 and (ext.x > 0.25 or ext.z > 0.25):
+			_mark_rect_solid(dp.position, Vector2(ext.x, ext.z), dp.rotation.y)
+
+
+func _mark_rect_solid(center: Vector3, half_xz: Vector2, yaw: float) -> void:
+	# Slightly padded footprint (0.7m) so tank hulls clear corners cleanly!
+	var pad := 0.72
+	var ca := absf(cos(yaw))
+	var sa := absf(sin(yaw))
+	var rx := half_xz.x * ca + half_xz.y * sa + pad
+	var rz := half_xz.x * sa + half_xz.y * ca + pad
+	var x0 := clampi(int(floorf((center.x - rx - _nav_origin.x) / NAV_CELL)), 1, _nav_size.x - 2)
+	var x1 := clampi(int(floorf((center.x + rx - _nav_origin.x) / NAV_CELL)), 1, _nav_size.x - 2)
+	var z0 := clampi(int(floorf((center.z - rz - _nav_origin.y) / NAV_CELL)), 1, _nav_size.y - 2)
+	var z1 := clampi(int(floorf((center.z + rz - _nav_origin.y) / NAV_CELL)), 1, _nav_size.y - 2)
+	for ix in range(x0, x1 + 1):
+		for iz in range(z0, z1 + 1):
+			_astar.set_point_solid(Vector2i(ix, iz), true)
+
+
+func _pos_to_cell(p: Vector3) -> Vector2i:
+	return Vector2i(
+		clampi(int(floorf((p.x - _nav_origin.x) / NAV_CELL)), 1, maxi(1, _nav_size.x - 2)),
+		clampi(int(floorf((p.z - _nav_origin.y) / NAV_CELL)), 1, maxi(1, _nav_size.y - 2))
+	)
+
+
+func _nearest_walkable(cell: Vector2i) -> Vector2i:
+	if _astar == null or not _astar.is_point_solid(cell):
+		return cell
+	for rad in range(1, 5):
+		for dx in range(-rad, rad + 1):
+			for dz in range(-rad, rad + 1):
+				var c := Vector2i(clampi(cell.x + dx, 1, _nav_size.x - 2), clampi(cell.y + dz, 1, _nav_size.y - 2))
+				if not _astar.is_point_solid(c):
+					return c
+	return cell
+
+
+func find_path(from_pos: Vector3, to_pos: Vector3) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	if _nav_dirty:
+		rebuild_nav_grid()
+	if _astar == null or _nav_size.x < 4:
+		return out
+	var c0 := _nearest_walkable(_pos_to_cell(from_pos))
+	var c1 := _nearest_walkable(_pos_to_cell(to_pos))
+	var id_path := _astar.get_id_path(c0, c1)
+	for pt in id_path:
+		out.append(Vector3(_nav_origin.x + (float(pt.x) + 0.5) * NAV_CELL, 0.0, _nav_origin.y + (float(pt.y) + 0.5) * NAV_CELL))
+	return out
+
+
+static func _seg_dist_2d(p: Vector2, a: Vector2, b: Vector2) -> float:
+	var pa := p - a
+	var ba := b - a
+	var h := clampf(pa.dot(ba) / maxf(0.0001, ba.dot(ba)), 0.0, 1.0)
+	return (pa - ba * h).length()
+
+
+func is_point_in_water(pos: Vector3) -> bool:
+	# Interactive shallow creeks on Forest Sawmill (driving over the 2 wooden bridges stays DRY!)
+	if current_map_id != GameManager.MapId.FOREST_SAWMILL:
+		return false
+	var wp := Vector2(pos.x, pos.z)
+	# Exclude the two wooden bridge spans
+	if wp.distance_to(Vector2(-22.5, 11.2)) <= 3.6 or wp.distance_to(Vector2(21.5, -10.2)) <= 3.6:
+		return false
+	var qc := wp + Vector2(sin(wp.y * 0.14) * 1.6, cos(wp.x * 0.11) * 1.4)
+	var d1 := _seg_dist_2d(qc, Vector2(-44.0, 19.0), Vector2(-12.0, 8.5))
+	var d2 := _seg_dist_2d(qc, Vector2(12.0, -6.5), Vector2(44.0, -19.0))
+	return minf(d1, d2) <= 2.65
 
 
 func get_team_spawn_points(team_id: int) -> Array[Transform3D]:
@@ -147,22 +272,23 @@ func _build_environment_and_lights() -> void:
 
 	var sun := DirectionalLight3D.new()
 	sun.name = "SunLight"
-	sun.rotation_degrees = Vector3(-44.0, -38.0, 0.0)
-	sun.light_color = Color("#ffe5be")
-	sun.light_energy = 2.25
+	# Warm bright 4 PM golden-hour angle for long, dramatic, grounded shadows!
+	sun.rotation_degrees = Vector3(-23.5, -48.0, 0.0)
+	sun.light_color = Color("#ffd294")
+	sun.light_energy = 3.20
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.directional_shadow_max_distance = 58.0
+	sun.directional_shadow_max_distance = 72.0
 	sun.directional_shadow_fade_start = 0.88
-	sun.shadow_blur = 0.85
+	sun.shadow_blur = 0.82
 	sun.add_to_group("graphics_sun")
 	add_child(sun)
 
 	var rim := DirectionalLight3D.new()
 	rim.name = "RimFill"
-	rim.rotation_degrees = Vector3(-32.0, 146.0, 0.0)
-	rim.light_color = Color("#89aad4")
-	rim.light_energy = 0.34
+	rim.rotation_degrees = Vector3(-30.0, 134.0, 0.0)
+	rim.light_color = Color("#6c92cf")
+	rim.light_energy = 0.42
 	rim.shadow_enabled = false
 	rim.add_to_group("graphics_rim")
 	add_child(rim)
@@ -1851,32 +1977,44 @@ func _define_spawn_points() -> void:
 	team_spawns.clear()
 	var wx := arena_half_w - 8.5
 	var wz := arena_half_d - 7.5
-	# 4-Team Spawn Markers (SpawnRed, SpawnBlue, SpawnPurple, SpawnYellow) scaled to arena bounds!
+	# 6 well-spaced spawn markers per team (>= 4.0m apart!) so large matches never spawn on top of each other!
 	var red_pts: Array[Transform3D] = [
-		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(-90.0), 0)), Vector3(-wx, 0, -3.5)),
-		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(-90.0), 0)), Vector3(-wx, 0, 3.5)),
-		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(-90.0), 0)), Vector3(-wx + 3.0, 0, 0.0)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(-90.0), 0)), Vector3(-wx, 0, -4.2)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(-90.0), 0)), Vector3(-wx, 0, 4.2)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(-90.0), 0)), Vector3(-wx + 4.2, 0, 0.0)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(-90.0), 0)), Vector3(-wx, 0, -9.0)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(-90.0), 0)), Vector3(-wx, 0, 9.0)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(-90.0), 0)), Vector3(-wx + 4.2, 0, -6.5)),
 	]
 	var blue_pts: Array[Transform3D] = [
-		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(90.0), 0)), Vector3(wx, 0, 3.5)),
-		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(90.0), 0)), Vector3(wx, 0, -3.5)),
-		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(90.0), 0)), Vector3(wx - 3.0, 0, 0.0)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(90.0), 0)), Vector3(wx, 0, 4.2)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(90.0), 0)), Vector3(wx, 0, -4.2)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(90.0), 0)), Vector3(wx - 4.2, 0, 0.0)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(90.0), 0)), Vector3(wx, 0, 9.0)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(90.0), 0)), Vector3(wx, 0, -9.0)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(90.0), 0)), Vector3(wx - 4.2, 0, 6.5)),
 	]
 	var purple_pts: Array[Transform3D] = [
-		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(180.0), 0)), Vector3(-4.0, 0, -wz)),
-		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(180.0), 0)), Vector3(4.0, 0, -wz)),
-		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(180.0), 0)), Vector3(0.0, 0, -wz + 3.0)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(180.0), 0)), Vector3(-4.5, 0, -wz)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(180.0), 0)), Vector3(4.5, 0, -wz)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(180.0), 0)), Vector3(0.0, 0, -wz + 4.2)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(180.0), 0)), Vector3(-10.0, 0, -wz)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(180.0), 0)), Vector3(10.0, 0, -wz)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(180.0), 0)), Vector3(5.0, 0, -wz + 4.2)),
 	]
 	var yellow_pts: Array[Transform3D] = [
-		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(0.0), 0)), Vector3(4.0, 0, wz)),
-		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(0.0), 0)), Vector3(-4.0, 0, wz)),
-		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(0.0), 0)), Vector3(0.0, 0, wz - 3.0)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(0.0), 0)), Vector3(4.5, 0, wz)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(0.0), 0)), Vector3(-4.5, 0, wz)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(0.0), 0)), Vector3(0.0, 0, wz - 4.2)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(0.0), 0)), Vector3(10.0, 0, wz)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(0.0), 0)), Vector3(-10.0, 0, wz)),
+		Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(0.0), 0)), Vector3(-5.0, 0, wz - 4.2)),
 	]
 	team_spawns[0] = red_pts     # SpawnRed
 	team_spawns[1] = blue_pts    # SpawnBlue
 	team_spawns[2] = purple_pts  # SpawnPurple
 	team_spawns[3] = yellow_pts  # SpawnYellow
-	for i in range(3):
+	for i in range(6):
 		spawn_points.append(red_pts[i])
 		spawn_points.append(blue_pts[i])
 		spawn_points.append(purple_pts[i])
@@ -2175,16 +2313,22 @@ void fragment(){
 	float patch_g = smoothstep(0.32, 0.72, n);
 	vec3 g_rich = mix(g * vec3(0.72, 0.86, 0.62), g * vec3(0.95, 0.92, 0.76), patch_g);
 	vec3 alb = mix(g_rich, mud, clamp(max(road_m * 0.85, yard_m), 0.0, 1.0));
-	// Dark wet mud along creek edge, dark olive-brown shallow stream water (no silver foil glare!)
-	alb = mix(alb, vec3(0.20, 0.17, 0.13), bank_m * 0.75);
-	alb = mix(alb, vec3(0.11, 0.16, 0.12), creek_m * 0.90);
+	// Dark wet mud along creek edge + animated flowing shallow stream water w/ smooth shoreline foam & 4 PM sun glint!
+	float flow = sin(wp.x * 0.92 - wp.y * 0.58 - TIME * 1.9) * 0.5 + cos(wp.x * 1.35 + wp.y * 0.85 - TIME * 1.4) * 0.5;
+	float foam_edge = (1.0 - smoothstep(0.05, 0.42, abs(d_creek - 2.48))) * smoothstep(0.25, 0.85, n2) * 0.34;
+	float depth_m = 1.0 - smoothstep(0.3, 2.3, d_creek);
+	vec3 water_col = mix(vec3(0.14, 0.22, 0.19), vec3(0.06, 0.13, 0.14), depth_m) + vec3(0.03, 0.05, 0.05) * flow;
+	alb = mix(alb, vec3(0.18, 0.15, 0.11), bank_m * 0.78);
+	alb = mix(alb, water_col, creek_m * 0.94);
+	alb = mix(alb, vec3(0.76, 0.84, 0.82), foam_edge);
+	vec3 wnrm = normalize(vec3(flow * 0.10, sin(wp.y * 1.1 + TIME * 1.3) * 0.08, 1.0)) * 0.5 + 0.5;
 	vec3 nrm = mix(texture(tex_grass_n, wp * 0.13).rgb, texture(tex_mud_n, wp * 0.14).rgb, road_m * 0.65);
-	nrm = mix(nrm, vec3(0.5, 0.5, 1.0), creek_m * 0.88);
+	nrm = mix(nrm, wnrm, creek_m * 0.92);
 	ALBEDO = alb * mix(0.84, 1.08, n);
-	NORMAL_MAP = nrm; NORMAL_MAP_DEPTH = 1.45;
+	NORMAL_MAP = nrm; NORMAL_MAP_DEPTH = 1.5;
 	ROUGHNESS = mix(0.92, 0.64, max(road_m * 0.65, bank_m * 0.5));
-	ROUGHNESS = mix(ROUGHNESS, 0.28, creek_m * 0.85);
-	SPECULAR = mix(0.22, 0.48, creek_m);
+	ROUGHNESS = mix(ROUGHNESS, 0.11, creek_m * 0.90);
+	SPECULAR = mix(0.22, 0.82, creek_m);
 	METALLIC = 0.0;
 }
 """

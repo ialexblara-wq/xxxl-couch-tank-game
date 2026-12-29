@@ -305,6 +305,209 @@ func trigger_screen_flash(col: Color = Color.WHITE, peak_alpha: float = 0.38, fa
 	tw.tween_property(_flash_rect, "color:a", 0.0, fade_sec).set_ease(Tween.EASE_OUT)
 
 
+var _ability_icon_cache: Dictionary = {}
+
+
+func spawn_water_splash(pos: Vector3, strength: float = 1.0) -> void:
+	## Interactive shallow-water splash plume + expanding concentric wake ripple ring!
+	var root := _ensure_fx_root()
+	var gp := Vector3(pos.x, 0.04, pos.z)
+	# Expanding wake ripple ring on the water surface
+	var ring := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.42
+	tm.outer_radius = 0.56
+	ring.mesh = tm
+	var rmat := StandardMaterial3D.new()
+	rmat.albedo_color = Color(0.84, 0.96, 1.0, 0.62)
+	rmat.emission_enabled = true
+	rmat.emission = Color(0.62, 0.88, 0.98)
+	rmat.emission_energy_multiplier = 0.65
+	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring.material_override = rmat
+	ring.position = gp
+	ring.scale = Vector3(0.5, 0.12, 0.5)
+	root.add_child(ring)
+	var tw := ring.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(ring, "scale", Vector3(2.8 * strength, 0.12, 2.8 * strength), 0.58).set_ease(Tween.EASE_OUT)
+	tw.tween_property(rmat, "albedo_color:a", 0.0, 0.58)
+	tw.chain().tween_callback(ring.queue_free)
+
+	# White/cyan vertical splash droplets arcing upward & falling back
+	var drop_count := maxi(3, int(roundf(6.0 * strength * clampf(get_particle_scale(), 0.5, 1.2))))
+	for i in range(drop_count):
+		var drop := MeshInstance3D.new()
+		drop.mesh = _sphere_mesh
+		drop.scale = Vector3.ONE * randf_range(0.08, 0.16) * clampf(strength, 0.7, 1.6)
+		var dmat := StandardMaterial3D.new()
+		dmat.albedo_color = Color(0.82, 0.94, 1.0, 0.86)
+		dmat.roughness = 0.12
+		dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		drop.material_override = dmat
+		drop.position = gp + Vector3(randf_range(-0.4, 0.4), 0.1, randf_range(-0.4, 0.4))
+		root.add_child(drop)
+		var out_v := Vector3(randf_range(-1.8, 1.8), 0.0, randf_range(-1.8, 1.8)) * strength
+		var h_peak := randf_range(0.85, 2.2) * strength
+		var dtw := drop.create_tween()
+		dtw.set_parallel(true)
+		dtw.tween_property(drop, "position:x", drop.position.x + out_v.x, 0.46)
+		dtw.tween_property(drop, "position:z", drop.position.z + out_v.z, 0.46)
+		dtw.tween_property(drop, "position:y", gp.y + h_peak, 0.22).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+		dtw.tween_property(dmat, "albedo_color:a", 0.0, 0.46)
+		dtw.chain().tween_callback(drop.queue_free)
+
+
+func _get_ability_icon_tex(tank_id: String, is_ultra: bool) -> Texture2D:
+	var key := tank_id + ("_u" if is_ultra else "_s")
+	if _ability_icon_cache.has(key):
+		return _ability_icon_cache[key]
+	var sz := 96
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var bg := Color("#581c87") if is_ultra else Color("#0f172a")
+	var ring := Color("#d8b4fe") if is_ultra else Color("#facc15")
+	var fg := Color("#f8fafc")
+	var cx := 48.0
+	var cy := 48.0
+	# Helper lambdas
+	var fill_circle := func(px: float, py: float, r: float, col: Color) -> void:
+		var x0 := maxi(0, int(floorf(px - r)))
+		var x1 := mini(sz - 1, int(ceilf(px + r)))
+		var y0 := maxi(0, int(floorf(py - r)))
+		var y1 := mini(sz - 1, int(ceilf(py + r)))
+		for yy in range(y0, y1 + 1):
+			for xx in range(x0, x1 + 1):
+				var dx := float(xx) - px
+				var dy := float(yy) - py
+				if dx * dx + dy * dy <= r * r:
+					img.set_pixel(xx, yy, col)
+	var fill_rect := func(x0: int, y0: int, w: int, h: int, col: Color) -> void:
+		for yy in range(maxi(0, y0), mini(sz, y0 + h)):
+			for xx in range(maxi(0, x0), mini(sz, x0 + w)):
+				img.set_pixel(xx, yy, col)
+	# Outer medallion badge (purple halo for Ultras, gold rim for Supers!)
+	fill_circle.call(cx, cy, 44.0, ring)
+	fill_circle.call(cx, cy, 38.0, bg)
+	# Bespoke crisp silhouette icons per tank & Super/Ultra!
+	if tank_id == "cowboy" and not is_ultra:
+		# Revolver DRUM (6 chambers!)
+		fill_circle.call(cx, cy, 24.0, Color("#e2e8f0"))
+		fill_circle.call(cx, cy, 4.5, bg)
+		for i in range(6):
+			var a := float(i) * (TAU / 6.0)
+			fill_circle.call(cx + cos(a) * 14.0, cy + sin(a) * 14.0, 5.2, bg)
+	elif tank_id == "cowboy" and is_ultra:
+		# Revolver silhouette!
+		fill_rect.call(24, 34, 48, 12, Color("#facc15"))
+		fill_rect.call(24, 42, 22, 16, Color("#fde047"))
+		fill_rect.call(18, 48, 14, 24, Color("#a16207"))
+		fill_circle.call(36, 48, 7.0, Color("#ca8a04"))
+		fill_rect.call(68, 30, 5, 6, Color("#facc15"))
+	elif tank_id == "atomic":
+		# Radiation trefoil / Mushroom cloud!
+		var ac := Color("#a3e635")
+		if is_ultra:
+			fill_circle.call(cx, 35.0, 22.0, ac)
+			fill_rect.call(38, 44, 20, 26, Color("#84cc16"))
+			fill_rect.call(28, 68, 40, 6, ac)
+		else:
+			fill_circle.call(cx, cy, 25.0, ac)
+			fill_circle.call(cx, cy, 18.0, bg)
+			for i in range(3):
+				var a := float(i) * (TAU / 3.0) - PI * 0.5
+				fill_circle.call(cx + cos(a) * 13.0, cy + sin(a) * 13.0, 8.0, ac)
+			fill_circle.call(cx, cy, 6.0, bg)
+			fill_circle.call(cx, cy, 3.0, ac)
+	elif tank_id == "pyro":
+		# Flame / Twin Vortex
+		if is_ultra:
+			for ox in [-12.0, 12.0]:
+				fill_rect.call(int(cx + ox - 8), 26, 16, 8, Color("#f97316"))
+				fill_rect.call(int(cx + ox - 6), 38, 12, 8, Color("#fb923c"))
+				fill_rect.call(int(cx + ox - 4), 50, 8, 8, Color("#fde047"))
+				fill_rect.call(int(cx + ox - 2), 62, 4, 8, Color("#fff7ed"))
+		else:
+			fill_circle.call(cx, 54.0, 18.0, Color("#f97316"))
+			fill_circle.call(cx - 6.0, 42.0, 10.0, Color("#ea580c"))
+			fill_circle.call(cx + 6.0, 38.0, 9.0, Color("#fb923c"))
+			fill_circle.call(cx, 56.0, 9.0, Color("#fef08a"))
+	elif tank_id == "spectre":
+		# Cyan Rail Bolt / Orb
+		var cc := Color("#22d3ee")
+		if is_ultra:
+			fill_circle.call(cx, cy, 18.0, cc)
+			fill_circle.call(cx, cy, 10.0, Color("#ecfeff"))
+			fill_rect.call(16, 45, 64, 6, cc)
+		else:
+			fill_rect.call(16, 40, 64, 16, cc)
+			fill_rect.call(18, 44, 60, 8, Color("#ecfeff"))
+			fill_rect.call(60, 32, 10, 32, Color("#67e8f9"))
+	elif tank_id == "ninja":
+		# Shuriken / Katana
+		var nc := Color("#e9d5ff")
+		fill_rect.call(22, 44, 52, 8, nc)
+		fill_rect.call(44, 22, 8, 52, nc)
+		fill_circle.call(cx, cy, 7.0, bg)
+	elif tank_id == "boomer":
+		# Spinning Disc / Sawblade
+		var bc := Color("#fb923c") if is_ultra else Color("#facc15")
+		fill_circle.call(cx, cy, 22.0, bc)
+		fill_circle.call(cx, cy, 10.0, bg)
+	elif tank_id == "slugger":
+		# Shield Ram / Fist
+		fill_rect.call(28, 30, 40, 36, Color("#eab308"))
+		fill_rect.call(34, 38, 28, 8, bg)
+		fill_rect.call(34, 50, 28, 8, bg)
+	elif tank_id == "artillery":
+		# Mortar / Orbital Crosshair
+		var rc := Color("#c084fc") if is_ultra else Color("#f59e0b")
+		fill_circle.call(cx, cy, 20.0, rc)
+		fill_circle.call(cx, cy, 14.0, bg)
+		fill_rect.call(45, 18, 6, 60, rc)
+		fill_rect.call(18, 45, 60, 6, rc)
+	elif tank_id == "toxic":
+		# Acid Drop / Biohazard
+		var tc := Color("#4ade80")
+		fill_circle.call(cx, 54.0, 16.0, tc)
+		fill_rect.call(40, 34, 16, 20, tc)
+		fill_circle.call(cx, 32.0, 8.0, tc)
+	else:
+		# Burster: twin/quad missile silhouette!
+		fill_rect.call(28, 34, 10, 30, Color("#ef4444"))
+		fill_rect.call(43, 24, 10, 40, Color("#facc15"))
+		fill_rect.call(58, 34, 10, 30, Color("#ef4444"))
+	var tex := ImageTexture.create_from_image(img)
+	_ability_icon_cache[key] = tex
+	return tex
+
+
+func spawn_ability_icon(tank_pos: Vector3, tank_id: String, is_ultra: bool) -> void:
+	## Pops a bold billboarded Super/Ultra icon badge cleanly above the casting tank!
+	var root := _ensure_fx_root()
+	var sp := Sprite3D.new()
+	sp.texture = _get_ability_icon_tex(tank_id, is_ultra)
+	sp.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	sp.pixel_size = 0.022 if is_ultra else 0.0175
+	sp.no_depth_test = true
+	sp.render_priority = 12
+	sp.position = Vector3(tank_pos.x, 3.0, tank_pos.z)
+	sp.scale = Vector3.ONE * 0.25
+	root.add_child(sp)
+	var tw := sp.create_tween()
+	tw.set_ignore_time_scale(true)
+	tw.set_parallel(true)
+	tw.tween_property(sp, "scale", Vector3.ONE * (1.28 if is_ultra else 1.05), 0.16).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_BACK)
+	tw.tween_property(sp, "position:y", 4.35 if is_ultra else 3.85, 1.35).set_ease(Tween.EASE_OUT)
+	tw.chain().tween_interval(0.05)
+	var tw2 := sp.create_tween()
+	tw2.set_ignore_time_scale(true)
+	tw2.tween_interval(0.95)
+	tw2.tween_property(sp, "modulate:a", 0.0, 0.48)
+	tw2.tween_callback(sp.queue_free)
+
+
 func trigger_camera_punch(fov_delta: float = -2.6, shake: float = 0.35, dir: Vector3 = Vector3.ZERO) -> void:
 	var cam := get_viewport().get_camera_3d()
 	if cam != null:
@@ -400,14 +603,14 @@ func explode(
 		elif hit_any_tank or radius >= 2.2:
 			NetworkManager.queue_haptic(attacker_id, "explosion")
 
-	# 2. Restrained camera shake only on real blasts (not tiny bullet sparks!)
+	# 2. Audio booms on real blasts, but TRAUMA SHAKE is reserved strictly for Supers & Ultras!
 	if damage > 0.0 or radius >= 1.5:
 		AudioManager.play_explosion(radius)
-	if damage > 0.0 or radius >= 1.6:
+	if radius >= 4.2 and shake_scale >= 1.25:
 		var cam := get_viewport().get_camera_3d()
 		if cam != null and cam.has_method("add_shake"):
 			var sdir := Vector3(randf_range(-1.0, 1.0), 0.0, randf_range(-1.0, 1.0)).normalized()
-			cam.add_shake(clampf(radius * 0.045 * shake_scale, 0.04, 0.36), sdir)
+			cam.add_shake(clampf(radius * 0.03 * shake_scale, 0.06, 0.24), sdir)
 
 	var pscale := get_particle_scale()
 	var fx := Node3D.new()

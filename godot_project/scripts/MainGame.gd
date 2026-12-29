@@ -43,6 +43,7 @@ var _conquest_hud_accum := 0.0
 
 func _ready() -> void:
 	_arena = ARENA_SCENE.instantiate() as ArenaBuilder
+	_arena.name = "ArenaBuilder"
 	add_child(_arena)
 
 	_tanks_root = Node3D.new()
@@ -314,7 +315,19 @@ func _spawn_all_tanks() -> void:
 	_camera.set_tracked_tanks(_active_tanks)
 
 
-func _get_spawn_for_player(pid: int, avoid_enemies: bool = false) -> Transform3D:
+func _is_spawn_clear(pos: Vector3, ignore_pid: int, min_tank_dist: float) -> bool:
+	for t in _active_tanks:
+		if is_instance_valid(t) and t.player_id != ignore_pid and t.is_alive():
+			if Vector2(t.global_position.x - pos.x, t.global_position.z - pos.z).length() < min_tank_dist:
+				return false
+	if _arena != null and _arena._astar != null:
+		var c := _arena._pos_to_cell(pos)
+		if _arena._astar.is_point_solid(c):
+			return false
+	return true
+
+
+func _get_spawn_for_player(pid: int, avoid_enemies: bool = false, claimed: Array[Vector3] = []) -> Transform3D:
 	var pool: Array[Transform3D] = _arena.spawn_points
 	if GameManager.is_team_mode() and GameManager.players.has(pid):
 		var tid: int = int(GameManager.players[pid].get("team_id", 0))
@@ -323,34 +336,68 @@ func _get_spawn_for_player(pid: int, avoid_enemies: bool = false) -> Transform3D
 			pool = tpool
 	if pool.is_empty():
 		return Transform3D.IDENTITY
-	if not avoid_enemies:
-		return pool[(pid - 1) % pool.size()]
-	var best_xf: Transform3D = pool[0]
-	var best_dist := -1.0
+
+	var is_claimed := func(p: Vector3) -> bool:
+		for cp in claimed:
+			if Vector2(cp.x - p.x, cp.z - p.z).length() < 3.6:
+				return true
+		return false
+
+	# 1. Pick a guaranteed non-overlapping pad (prefers farthest from enemies if respawning)
+	var best_xf: Transform3D = pool[(pid - 1) % pool.size()]
+	var best_score := -1.0
 	for xf in pool:
-		var min_d := 999.0
-		for t in _active_tanks:
-			if is_instance_valid(t) and t.player_id != pid and t.is_alive() and not GameManager.is_friendly(pid, t.player_id):
-				var d := Vector2(t.global_position.x - xf.origin.x, t.global_position.z - xf.origin.z).length()
-				min_d = minf(min_d, d)
-		if min_d > best_dist:
-			best_dist = min_d
+		if is_claimed.call(xf.origin):
+			continue
+		if not _is_spawn_clear(xf.origin, pid, 3.4):
+			continue
+		var score := 100.0
+		if avoid_enemies:
+			var min_ed := 999.0
+			for t in _active_tanks:
+				if is_instance_valid(t) and t.player_id != pid and t.is_alive() and not GameManager.is_friendly(pid, t.player_id):
+					min_ed = minf(min_ed, Vector2(t.global_position.x - xf.origin.x, t.global_position.z - xf.origin.z).length())
+			score = min_ed
+		if score > best_score:
+			best_score = score
 			best_xf = xf
-	return best_xf
+	if best_score >= 0.0:
+		return best_xf
+
+	# 2. Fallback: spiral search around base pad so NOBODY ever spawns inside another player or wall!
+	var base_xf: Transform3D = pool[(pid - 1) % pool.size()]
+	for ring in [4.0, 6.8, 9.5, 13.0]:
+		for step in range(12):
+			var ang := float(step) * (TAU / 12.0)
+			var cand := Vector3(
+				clampf(base_xf.origin.x + cos(ang) * float(ring), -_arena.arena_half_w + 3.0, _arena.arena_half_w - 3.0),
+				0.0,
+				clampf(base_xf.origin.z + sin(ang) * float(ring), -_arena.arena_half_d + 3.0, _arena.arena_half_d - 3.0)
+			)
+			if not is_claimed.call(cand) and _is_spawn_clear(cand, pid, 3.4):
+				return Transform3D(base_xf.basis, cand)
+	return base_xf
 
 
 func _reset_all_tanks_positions() -> void:
+	var claimed: Array[Vector3] = []
 	for t in _active_tanks:
 		if is_instance_valid(t):
-			t.reset_for_round(_get_spawn_for_player(t.player_id, false))
+			var xf := _get_spawn_for_player(t.player_id, false, claimed)
+			claimed.append(xf.origin)
+			t.reset_for_round(xf)
 	_camera.set_tracked_tanks(_active_tanks)
 
 
 func _spawn_tank_for_player(pid: int) -> void:
 	if not GameManager.players.has(pid):
 		return
+	var claimed: Array[Vector3] = []
+	for ex in _active_tanks:
+		if is_instance_valid(ex) and ex.is_alive():
+			claimed.append(ex.global_position)
 	var s: Dictionary = GameManager.players[pid]
-	var xform: Transform3D = _get_spawn_for_player(pid, false)
+	var xform: Transform3D = _get_spawn_for_player(pid, false, claimed)
 	var tank := TANK_BASE_SCENE.instantiate() as TankController
 	_tanks_root.add_child(tank)
 	tank.setup(pid, s.tank, GameManager.get_player_color(pid), xform, bool(s.get("is_local", false)), bool(s.get("is_ai", false)))

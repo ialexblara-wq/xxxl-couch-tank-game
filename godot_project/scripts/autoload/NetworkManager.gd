@@ -207,6 +207,11 @@ func _send_state_to_client(c: Dictionary) -> void:
 		"name": s.name,
 		"color": s.color,
 		"tank": s.tank,
+		"team_id": int(s.get("team_id", 0)),
+		"team_count": GameManager.active_team_count(),
+		"is_team_mode": GameManager.is_team_mode(),
+		"conquest_attack_team": GameManager.conquest_attack_team,
+		"conquest_defend_team": GameManager.conquest_defend_team,
 		"ready": s.ready,
 		"phase": GameManager.get_phase_name(),
 		"mode": GameManager.get_mode_name(),
@@ -386,6 +391,9 @@ func _handle_ws_message(c: Dictionary, raw: String) -> void:
 				"name": sess.name,
 				"color": sess.color,
 				"tank": sess.tank,
+				"team_id": int(sess.get("team_id", 0)),
+				"team_count": GameManager.active_team_count(),
+				"is_team_mode": GameManager.is_team_mode(),
 				"ready": sess.ready,
 				"phase": GameManager.get_phase_name(),
 				"roster": GameManager.get_roster_json(),
@@ -396,6 +404,11 @@ func _handle_ws_message(c: Dictionary, raw: String) -> void:
 			if c.player_id > 0:
 				GameManager.set_player_tank(c.player_id, str(msg.get("tank", "cowboy")))
 				_send_state_to_client(c)
+
+		"set_team":
+			if c.player_id > 0 and GameManager.phase == GameManager.Phase.LOBBY:
+				GameManager.assign_player_team(c.player_id, int(msg.get("team_id", 0)))
+				broadcast_states(true)
 
 		"ready":
 			if c.player_id > 0:

@@ -14,6 +14,7 @@ var _timer_label: Label
 var _pips_row: HBoxContainer
 
 var _kill_feed: VBoxContainer
+var _ability_banner_holder: VBoxContainer
 var _countdown_label: Label
 var _round_overlay: PanelContainer
 var _round_title: Label
@@ -70,6 +71,7 @@ func _ready() -> void:
 	layer = 8
 	_build_top_bar()
 	_build_kill_feed()
+	_build_ability_banner()
 	_build_countdown_banner()
 	_build_round_overlay()
 	_build_match_overlay()
@@ -87,6 +89,7 @@ func _ready() -> void:
 	add_child(_minimap)
 	GameManager.stats_updated.connect(_refresh_top_bar)
 	GameManager.kill_feed_event.connect(_push_kill_feed)
+	GameManager.ability_cast_event.connect(_push_ability_banner)
 	GameManager.match_phase_changed.connect(_on_phase_changed)
 	_on_phase_changed(GameManager.get_phase_name())
 
@@ -146,6 +149,104 @@ func _build_kill_feed() -> void:
 	_kill_feed.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_kill_feed.add_theme_constant_override("separation", 6)
 	add_child(_kill_feed)
+
+
+func _build_ability_banner() -> void:
+	_ability_banner_holder = VBoxContainer.new()
+	_ability_banner_holder.anchor_left = 0.5
+	_ability_banner_holder.anchor_right = 0.5
+	_ability_banner_holder.offset_left = -340.0
+	_ability_banner_holder.offset_right = 340.0
+	_ability_banner_holder.offset_top = 84.0
+	_ability_banner_holder.offset_bottom = 240.0
+	_ability_banner_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ability_banner_holder.alignment = BoxContainer.ALIGNMENT_BEGIN
+	_ability_banner_holder.add_theme_constant_override("separation", 8)
+	add_child(_ability_banner_holder)
+
+
+func _push_ability_banner(pid: int, tank_name: String, ability_name: String, is_ultra: bool, color_hex: String) -> void:
+	if _ability_banner_holder == null or GameManager.phase != GameManager.Phase.PLAYING:
+		return
+	while _ability_banner_holder.get_child_count() >= 3:
+		var old := _ability_banner_holder.get_child(0)
+		_ability_banner_holder.remove_child(old)
+		old.queue_free()
+
+	var pcol := Color(color_hex) if color_hex != "" else Color("#facc15")
+	var panel := PanelContainer.new()
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(0.14, 0.04, 0.24, 0.90) if is_ultra else Color(0.06, 0.09, 0.14, 0.84)
+	st.border_color = Color("#c084fc") if is_ultra else pcol
+	st.set_border_width_all(3 if is_ultra else 2)
+	st.set_corner_radius_all(12)
+	st.content_margin_left = 18
+	st.content_margin_right = 18
+	st.content_margin_top = 6
+	st.content_margin_bottom = 6
+	panel.add_theme_stylebox_override("panel", st)
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	panel.add_child(row)
+
+	var sirens: Array[Label] = []
+	if is_ultra:
+		var s_left := Label.new()
+		s_left.text = "((!))"
+		s_left.add_theme_font_size_override("font_size", 22)
+		s_left.add_theme_color_override("font_color", Color("#ef4444"))
+		row.add_child(s_left)
+		sirens.append(s_left)
+
+	var who := Label.new()
+	who.text = "P%d %s used" % [pid, tank_name]
+	who.add_theme_font_size_override("font_size", 22 if is_ultra else 18)
+	who.add_theme_color_override("font_color", Color("#f8fafc"))
+	who.add_theme_color_override("font_outline_color", Color("#0a0d12"))
+	who.add_theme_constant_override("outline_size", 4)
+	row.add_child(who)
+
+	# Ability Name badge — Ultras get bold glowing PURPLE outline!
+	var ab := Label.new()
+	ab.text = ability_name.to_upper() if is_ultra else ability_name
+	ab.add_theme_font_size_override("font_size", 26 if is_ultra else 20)
+	ab.add_theme_color_override("font_color", Color("#f3e8ff") if is_ultra else pcol.lightened(0.25))
+	ab.add_theme_color_override("font_outline_color", Color("#9333ea") if is_ultra else Color("#0a0d12"))
+	ab.add_theme_constant_override("outline_size", 9 if is_ultra else 4)
+	row.add_child(ab)
+
+	if is_ultra:
+		var s_right := Label.new()
+		s_right.text = "((!))"
+		s_right.add_theme_font_size_override("font_size", 22)
+		s_right.add_theme_color_override("font_color", Color("#ef4444"))
+		row.add_child(s_right)
+		sirens.append(s_right)
+		AudioManager.play("ultra_alert", -2.5, 1.0)
+
+	_ability_banner_holder.add_child(panel)
+	panel.modulate.a = 0.0
+	var tw := panel.create_tween()
+	tw.set_ignore_time_scale(true)
+	tw.tween_property(panel, "modulate:a", 1.0, 0.14)
+	if is_ultra and not sirens.is_empty():
+		for k in range(8):
+			var col_k := Color("#ef4444") if (k % 2 == 0) else Color("#c084fc")
+			tw.tween_callback(func():
+				for sr in sirens:
+					if is_instance_valid(sr):
+						sr.add_theme_color_override("font_color", col_k)
+			)
+			tw.tween_interval(0.16)
+	else:
+		tw.tween_interval(1.6)
+	tw.tween_interval(0.85 if is_ultra else 0.35)
+	tw.tween_property(panel, "modulate:a", 0.0, 0.38)
+	tw.tween_callback(panel.queue_free)
 
 
 func _build_countdown_banner() -> void:

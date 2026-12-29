@@ -28,22 +28,8 @@ static func trigger_super(tank: TankController, aim: Vector3) -> void:
 
 	match tank.tank_id:
 		"cowboy":
-			# Fan the Hammer (8s): 6-shot ricocheting brass slug fan + spinning ejected casings
-			for i in range(6):
-				var tw := tank.create_tween()
-				tw.tween_interval(i * 0.08)
-				tw.tween_callback(func():
-					if not is_instance_valid(tank) or not tank.is_alive() or GameManager.phase != GameManager.Phase.PLAYING:
-						return
-					var d := tank._aim_dir.rotated(Vector3.UP, deg_to_rad((i - 2.5) * 4.5))
-					var p := PROJ_SCENE.instantiate() as Projectile
-					root.add_child(p)
-					p.setup(_muzzle_pos(tank, d), d, 29.0, 0.92, pid, Color("#facc15"), "fan_slug")
-					_eject_brass_casing(fx_root, tank.global_position + Vector3(0.0, 1.05, 0.0), d)
-					ExplosionFactory.spawn_muzzle_ring(_muzzle_pos(tank, d), d, Color("#fde68a"))
-					tank.play_caster_sfx("revolver_fan", -2.0, randf_range(0.94, 1.12))
-					tank.kick_recoil(0.9)
-				)
+			# Lasso + Quickdraw (12s): golden lasso yanks nearest foe in aim cone & stuns 0.65s, then fans 4 point-blank slugs!
+			_cowboy_lasso_quickdraw(tank, aim, root, fx_root)
 
 		"pyro":
 			# Flame Jet (9s): LONG-RANGE sweeping flamethrower stream for 2.5s + sets enemy phones on fire!
@@ -81,8 +67,8 @@ static func trigger_super(tank: TankController, aim: Vector3) -> void:
 				)
 
 		"slugger":
-			# Wrecking Ram (9s): attaches glowing ram_shock_plow.glb, smashes cover, launches enemies
-			tank.trigger_ram_boost(aim, 0.62)
+			# Pinball Ram (13.5s): plows through multiple enemies, drags pinned tanks & wall-slams for bonus crush dmg!
+			tank.trigger_ram_boost(aim, 0.72)
 
 		"ninja":
 			# KEEP Custom Option A: Shuriken Dance (10s CD)
@@ -93,55 +79,51 @@ static func trigger_super(tank: TankController, aim: Vector3) -> void:
 			_spectre_wallbang_laser(tank, aim, fx_root)
 
 		"boomer":
-			# Ricochet Blitz (8s): 2 wide-curving discs that yank enemies slightly toward you on return
-			tank.play_caster_sfx("sawblade_whirr", -1.5, 1.15)
-			for sgn in [-1.0, 1.0]:
-				var d := aim.rotated(Vector3.UP, deg_to_rad(sgn * 18.0))
-				var p := PROJ_SCENE.instantiate() as Projectile
-				root.add_child(p)
-				p.setup_boomerang(_muzzle_pos(tank, d), d, 17.5, 1.35, pid, tank, Color("#facc15"), sgn, 1.45, 1.65, true)
-			tank.kick_recoil(1.0)
+			# Magnet Saw (12s): oversized glowing boomerang auto-bounces between up to 3 enemies & returns!
+			_boomer_magnet_saw(tank, aim, fx_root)
 
 		"artillery":
-			# Cluster Mortar (10s): high-arc shell splitting into 5 bouncing micro_grenade_frag bomblets
-			var tgt := tank.global_position + aim * 11.0
-			ExplosionFactory.spawn_warning_ring(tgt, 3.2, 0.92, Color("#f59e0b"))
-			var p := PROJ_SCENE.instantiate() as Projectile
-			root.add_child(p)
-			p.setup_arc(_muzzle_pos(tank, aim), tgt, 6.2, 0.92, 1.6, 2.4, pid, Color("#f59e0b"), "cluster_mortar")
-			tank.kick_recoil(1.2)
+			# Bunker Rain (15s): 3 staggered fast frag mortars in a rolling line ahead!
+			var adir := Vector3(aim.x, 0.0, aim.z).normalized()
+			if adir.length_squared() < 0.01:
+				adir = tank._aim_dir
+			for i in range(3):
+				var tgt := tank.global_position + adir * (7.5 + float(i) * 5.0)
+				var delay_i := float(i) * 0.24
+				ExplosionFactory.spawn_warning_ring(tgt, 3.2, 0.72 + delay_i, Color("#f59e0b"))
+				var tw := tank.create_tween()
+				tw.tween_interval(delay_i)
+				tw.tween_callback(func():
+					if not is_instance_valid(tank) or GameManager.phase != GameManager.Phase.PLAYING:
+						return
+					var p := PROJ_SCENE.instantiate() as Projectile
+					root.add_child(p)
+					p.setup_arc(_muzzle_pos(tank, adir), tgt, 6.8, 0.72, 2.2, 2.8, pid, Color("#f59e0b"), "cluster_mortar")
+					tank.kick_recoil(1.0)
+				)
 
 		"atomic":
-			# Uranium Core (10s): launches a glowing green core that sucks enemies in, turns phones green w/ radiation noise, then blows up for 2 HP bars!
+			# Uranium Core (15s): fast 0.95s fuse, pulls enemies in, green rad phone FX, 3.8 dmg!
 			_atomic_uranium_core(tank, aim, fx_root)
 
 		"toxic":
-			# Sludge Cannon (9s): pressurized bouncing acid hose wave pushing enemies sideways + DoT
-			tank.play_caster_sfx("acid_hose", -1.0, 1.0)
-			for i in range(4):
-				var tw := tank.create_tween()
-				tw.tween_interval(i * 0.11)
-				tw.tween_callback(func():
-					if not is_instance_valid(tank) or not tank.is_alive() or GameManager.phase != GameManager.Phase.PLAYING:
-						return
-					var d := tank._aim_dir.rotated(Vector3.UP, deg_to_rad((i - 1.5) * 6.0))
-					var p := PROJ_SCENE.instantiate() as Projectile
-					root.add_child(p)
-					p.setup(_muzzle_pos(tank, d), d, 21.0, 0.72, pid, Color("#4ade80"), "sludge")
-					tank.kick_recoil(0.7)
-				)
+			# Acid Bubble Trap (13.5s): wobbling neon-green bubble sticks, slows, green phone FX & pops!
+			_toxic_acid_bubble(tank, aim, fx_root)
 
 		"burster":
-			# Micro-Swarm (9s): 5 punchy curving homing missiles w/ bright exhaust flashes
+			# Micro-Swarm (9s): 5 punchy curving homing missiles along locked cast direction!
+			var bcast := Vector3(aim.x, 0.0, aim.z).normalized()
+			if bcast.length_squared() < 0.01:
+				bcast = tank._aim_dir
 			tank.play_caster_sfx("swarm_launch", 0.0, 1.0)
-			ExplosionFactory.spawn_muzzle_ring(_muzzle_pos(tank, aim), aim, Color("#facc15"))
+			ExplosionFactory.spawn_muzzle_ring(_muzzle_pos(tank, bcast), bcast, Color("#facc15"))
 			for i in range(5):
 				var tw := tank.create_tween()
 				tw.tween_interval(i * 0.085)
 				tw.tween_callback(func():
 					if not is_instance_valid(tank) or not tank.is_alive() or GameManager.phase != GameManager.Phase.PLAYING:
 						return
-					var d := tank._aim_dir.rotated(Vector3.UP, deg_to_rad((i - 2) * 11.0))
+					var d := bcast.rotated(Vector3.UP, deg_to_rad((i - 2) * 11.0))
 					var mp := _muzzle_pos(tank, d)
 					ExplosionFactory.spawn_muzzle_ring(mp, d, Color("#fb923c"))
 					ExplosionFactory.spawn_trail_puff(mp - d * 0.35, Color("#fef08a"), 0.38, 0.24, true)
@@ -188,38 +170,42 @@ static func trigger_ultra(tank: TankController, aim: Vector3) -> bool:
 			_artillery_orbital_sweep(tank, aim, fx_root)
 
 		"atomic":
-			# Meltdown: massive area, huge blast, high HP damage + loud siren + white flash + mushroom cloud
-			AudioManager.play("nuke_siren", 1.0, 0.96)
-			var tgt := tank.global_position + aim * 9.5
-			ExplosionFactory.spawn_warning_ring(tgt, 9.6, 1.45, Color("#84cc16"))
+			# Meltdown (BUFFED +50%): colossal 12.5m mini-nuke dealing 9.5 dmg + 8.5s fallout rad zone!
+			AudioManager.play("nuke_siren", 1.5, 0.94)
+			var tgt := tank.global_position + aim * 10.5
+			ExplosionFactory.spawn_warning_ring(tgt, 12.5, 1.45, Color("#84cc16"))
 			var p := PROJ_SCENE.instantiate() as Projectile
 			root.add_child(p)
-			p.setup_arc(mpos, tgt, 9.8, 1.45, 6.2, 9.6, pid, Color("#84cc16"), "mini_nuke")
+			p.setup_arc(mpos, tgt, 10.5, 1.45, 9.5, 12.5, pid, Color("#84cc16"), "mini_nuke")
 			tank.kick_recoil(1.8)
 
 		"toxic":
-			# Bio-Mortar Volley: 6 acid_canister_bio.glb canisters raining down in a tightening spiral
-			AudioManager.play("acid_hose", 0.0, 0.85)
-			var center := tank.global_position + aim * 8.0
-			for i in range(6):
-				var frac := float(i) / 5.0
-				var ang := i * 1.25
-				var rad := lerpf(5.2, 0.8, frac)
+			# Bio-Mortar Volley (BUFFED +50%): 10 acid canisters raining in a wider spiral w/ stronger DoT & green phone FX!
+			AudioManager.play("acid_hose", 0.5, 0.85)
+			var center := tank.global_position + aim * 9.0
+			for i in range(10):
+				var frac := float(i) / 9.0
+				var ang := i * 1.15
+				var rad := lerpf(6.8, 1.0, frac)
 				var drop := center + Vector3(cos(ang) * rad, 0.0, sin(ang) * rad)
-				ExplosionFactory.spawn_warning_ring(drop, 2.2, 0.65 + i * 0.16, Color("#4ade80"))
+				ExplosionFactory.spawn_warning_ring(drop, 2.8, 0.60 + i * 0.12, Color("#4ade80"))
 				var tw := tank.create_tween()
-				tw.tween_interval(i * 0.14)
+				tw.tween_interval(i * 0.11)
 				tw.tween_callback(func():
 					if not is_instance_valid(tank) or GameManager.phase != GameManager.Phase.PLAYING:
 						return
 					var p := PROJ_SCENE.instantiate() as Projectile
 					root.add_child(p)
-					p.setup_arc(_muzzle_pos(tank, aim) + Vector3(0.0, 0.6, 0.0), drop, 6.2, 0.72, 1.6, 2.8, pid, Color("#4ade80"), "acid_canister")
+					p.setup_arc(_muzzle_pos(tank, aim) + Vector3(0.0, 0.6, 0.0), drop, 6.8, 0.68, 2.4, 3.8, pid, Color("#4ade80"), "acid_canister")
+					for en_n in tank.get_tree().get_nodes_in_group("tanks"):
+						if en_n is TankController and (en_n as TankController).player_id != pid and (en_n as TankController).is_alive() and not GameManager.is_friendly(pid, (en_n as TankController).player_id):
+							if (en_n as TankController).global_position.distance_to(drop) <= 4.2:
+								NetworkManager.send_phone_fx((en_n as TankController).player_id, "rad", 1200, "BIO-ACID!")
 				)
 			tank.kick_recoil(1.1)
 
 		"burster":
-			# Air Volley (KEEP EXACT CURRENT CLI radar modal + 12-missile strike)
+			# Air Volley (KEEP EXACT CURRENT CLI radar modal + 20-missile strike)
 			if tank.is_local_pc:
 				execute_air_volley(tank, tank.global_position + aim * 9.5, 4.5)
 				return true
@@ -261,12 +247,12 @@ static func _cowboy_high_noon_duel(tank: TankController, aim: Vector3, root: Nod
 	)
 	var enemies: Array[TankController] = []
 	for n in tank.get_tree().get_nodes_in_group("tanks"):
-		if n is TankController and (n as TankController).player_id != pid and (n as TankController).is_alive():
+		if n is TankController and (n as TankController).player_id != pid and (n as TankController).is_alive() and not GameManager.is_friendly(pid, (n as TankController).player_id):
 			enemies.append(n as TankController)
 	enemies.sort_custom(func(a: TankController, b: TankController) -> bool:
 		return a.global_position.distance_squared_to(tank.global_position) < b.global_position.distance_squared_to(tank.global_position)
 	)
-	var targets := enemies.slice(0, mini(3, enemies.size()))
+	var targets := enemies.slice(0, mini(5, enemies.size()))
 	var reticles: Array[Node3D] = []
 	for e in targets:
 		# Crisp target-circle reticle around each locked enemy for 1.0s + phone alert!
@@ -311,7 +297,7 @@ static func _cowboy_high_noon_duel(tank: TankController, aim: Vector3, root: Nod
 		)
 		NetworkManager.send_phone_fx(e.player_id, "marked", 1050, "YOU'VE BEEN MARKED...")
 
-	# Fire visibly bigger golden revolver bullets at 1.5x normal speed (26.0 * 1.5 = 39.0!) after 1.0s
+	# Fire visibly bigger golden revolver bullets at 2.0x normal speed (26.0 * 2.0 = 52.0!) after 1.0s
 	tank.get_tree().create_timer(1.0, true, false, true).timeout.connect(func():
 		for r in reticles:
 			if is_instance_valid(r):
@@ -325,7 +311,7 @@ static func _cowboy_high_noon_duel(tank: TankController, aim: Vector3, root: Nod
 		if targets.is_empty():
 			var p := PROJ_SCENE.instantiate() as Projectile
 			root.add_child(p)
-			p.setup(_muzzle_pos(tank, aim), aim, 39.0, 2.8, pid, Color("#facc15"), "golden_slug")
+			p.setup(_muzzle_pos(tank, aim), aim, 52.0, 6.0, pid, Color("#facc15"), "golden_slug")
 		else:
 			for e in targets:
 				if not is_instance_valid(e) or not e.is_alive():
@@ -335,14 +321,14 @@ static func _cowboy_high_noon_duel(tank: TankController, aim: Vector3, root: Nod
 				d = d.normalized() if d.length_squared() > 0.01 else aim
 				var p := PROJ_SCENE.instantiate() as Projectile
 				root.add_child(p)
-				p.setup(_muzzle_pos(tank, d), d, 39.0, 2.8, pid, Color("#facc15"), "golden_slug")
+				p.setup(_muzzle_pos(tank, d), d, 52.0, 6.0, pid, Color("#facc15"), "golden_slug")
 				ExplosionFactory.spawn_muzzle_ring(_muzzle_pos(tank, d), d, Color("#fde047"))
 		tank.kick_recoil(1.4)
 	)
 
 
 static func _pyro_fire_tornado(tank: TankController, aim: Vector3, fx_root: Node) -> void:
-	# Twin Tornadoes: faster drift (7.8 m/s) + 2 smaller fire vortices orbiting each other!
+	# Triple Tornado (BUFFED +50%): 3 faster bigger fire vortices orbiting each other for 6.2s!
 	var pid := tank.player_id
 	var dir := Vector3(aim.x, 0.0, aim.z).normalized()
 	if dir.length_squared() < 0.01:
@@ -352,15 +338,15 @@ static func _pyro_fire_tornado(tank: TankController, aim: Vector3, fx_root: Node
 	fx_root.add_child(pair_root)
 	var vortices: Array[Node3D] = []
 	var tsc := load("res://assets/projectiles/fire_tornado_core.glb") as PackedScene if ResourceLoader.exists("res://assets/projectiles/fire_tornado_core.glb") else null
-	for i in range(2):
+	for i in range(3):
 		var v := Node3D.new()
 		if tsc != null:
 			var m := tsc.instantiate() as Node3D
-			m.scale = Vector3.ONE * 0.92
+			m.scale = Vector3.ONE * 1.22
 			v.add_child(m)
 		pair_root.add_child(v)
 		vortices.append(v)
-	AudioManager.play("flamethrower_roar", 1.5, 0.85)
+	AudioManager.play("flamethrower_roar", 1.8, 0.85)
 
 	var st := {"t": 0.0, "tick": 0.0, "orb": 0.0}
 	var timer := Timer.new()
@@ -372,30 +358,30 @@ static func _pyro_fire_tornado(tank: TankController, aim: Vector3, fx_root: Node
 			if is_instance_valid(pair_root):
 				pair_root.queue_free()
 			return
-		st.t += 0.04
-		st.tick += 0.04
-		st.orb += 0.24
-		pair_root.position += dir * (7.8 * 0.04)
-		for i in range(2):
-			var a: float = float(st.orb) + float(i) * PI
-			vortices[i].position = Vector3(cos(a) * 1.95, 0.0, sin(a) * 1.95)
-			vortices[i].rotate_y(0.45)
-		if st.tick >= 0.26:
+		st.t = float(st.t) + 0.04
+		st.tick = float(st.tick) + 0.04
+		st.orb = float(st.orb) + 0.28
+		pair_root.position += dir * (8.6 * 0.04)
+		for i in range(3):
+			var a: float = float(st.orb) + float(i) * (TAU / 3.0)
+			vortices[i].position = Vector3(cos(a) * 2.55, 0.0, sin(a) * 2.55)
+			vortices[i].rotate_y(0.52)
+		if float(st.tick) >= 0.24:
 			st.tick = 0.0
 			for v in vortices:
 				var vp := v.global_position
-				ExplosionFactory.spawn_hazard_zone(vp, 1.45, 2.2, 0.72, 0.88, Color("#f97316"), pid, "fire")
-				ExplosionFactory.spawn_fallout_motes(vp, 2.1, Color("#ff8c1a"))
+				ExplosionFactory.spawn_hazard_zone(vp, 1.85, 2.8, 0.95, 0.92, Color("#f97316"), pid, "fire")
+				ExplosionFactory.spawn_fallout_motes(vp, 2.6, Color("#ff8c1a"))
 				for n in pair_root.get_tree().get_nodes_in_group("tanks"):
 					if n is TankController and (n as TankController).player_id != pid and (n as TankController).is_alive() and not GameManager.is_friendly(pid, (n as TankController).player_id):
 						var en := n as TankController
 						var delta_v := vp - en.global_position
 						delta_v.y = 0.0
-						if delta_v.length() <= 3.6:
-							en.take_damage(0.55, pid)
-							en.apply_knockback(delta_v.normalized() * 8.0)
-							NetworkManager.send_phone_fx(en.player_id, "fire", 1400)
-		if st.t >= 4.4:
+						if delta_v.length() <= 4.3:
+							en.take_damage(0.90, pid)
+							en.apply_knockback(delta_v.normalized() * 9.5)
+							NetworkManager.send_phone_fx(en.player_id, "fire", 1800)
+		if float(st.t) >= 6.2:
 			timer.stop()
 			var tw := pair_root.create_tween()
 			tw.tween_property(pair_root, "scale", Vector3.ONE * 0.05, 0.25)
@@ -421,8 +407,8 @@ static func _slugger_earthshaker_leap(tank: TankController, aim: Vector3) -> voi
 		AudioManager.play("earthshaker_slam", 2.0, 0.85)
 		ExplosionFactory.trigger_hitstop(0.075, 0.14)
 		ExplosionFactory.trigger_camera_punch(-3.2, 0.95)
-		ExplosionFactory.add_scorch_stain(tank.global_position, 4.6, Color(0.14, 0.11, 0.09, 0.72))
-		ExplosionFactory.explode(tank.global_position, 7.0, 2.6, 26.0, pid, Color("#facc15"), 2.8, 1.65, true)
+		ExplosionFactory.add_scorch_stain(tank.global_position, 6.8, Color(0.14, 0.11, 0.09, 0.78))
+		ExplosionFactory.explode(tank.global_position, 10.5, 5.5, 32.0, pid, Color("#facc15"), 3.6, 1.4, true)
 		tank.kick_recoil(1.5)
 	)
 
@@ -488,11 +474,11 @@ static func _atomic_uranium_core(tank: TankController, aim: Vector3, fx_root: No
 				AudioManager.play("rad_geiger", 2.0, 1.05)
 				ExplosionFactory.spawn_fallout_motes(core.position, 5.8, Color("#84cc16"))
 		else:
-			pull_ring.rotation.y += 0.16
-			pull_ring.scale = Vector3.ONE * lerpf(1.0, 0.25, clampf(st.t / 1.65, 0.0, 1.0))
-			orb.scale = Vector3.ONE * (1.0 + sin(st.t * 28.0) * 0.16)
+			pull_ring.rotation.y += 0.22
+			pull_ring.scale = Vector3.ONE * lerpf(1.0, 0.22, clampf(float(st.t) / 0.95, 0.0, 1.0))
+			orb.scale = Vector3.ONE * (1.0 + sin(float(st.t) * 34.0) * 0.18)
 			st.fx_tick = float(st.fx_tick) + 0.04
-			var send_phone: bool = float(st.fx_tick) >= 0.35
+			var send_phone: bool = float(st.fx_tick) >= 0.28
 			if send_phone:
 				st.fx_tick = 0.0
 			for n in core.get_tree().get_nodes_in_group("tanks"):
@@ -500,19 +486,18 @@ static func _atomic_uranium_core(tank: TankController, aim: Vector3, fx_root: No
 					var en := n as TankController
 					var dv := core.position - en.global_position
 					dv.y = 0.0
-					if dv.length() <= 6.2:
-						# Pull enemies firmly toward the glowing uranium core!
-						en.apply_knockback(dv.normalized() * 14.0 * 0.04)
+					if dv.length() <= 6.8:
+						en.apply_knockback(dv.normalized() * 19.5 * 0.04)
 						if send_phone:
 							NetworkManager.send_phone_fx(en.player_id, "rad", 900, "RADIATION!")
-			if st.t >= 1.65:
+			# FAST 0.95s detonation (down from 1.65s!) + 3.8 dmg scaled for 10-HP tanks!
+			if float(st.t) >= 0.95:
 				timer.stop()
-				AudioManager.play("nuke_boom", 1.2, 1.35)
-				ExplosionFactory.trigger_screen_flash(Color("#a3e635"), 0.34, 0.20)
-				ExplosionFactory.trigger_camera_punch(-2.4, 0.65)
-				# Modest 2.0 damage (= 2 HP bars!) + green radiation burst!
-				ExplosionFactory.explode(core.position, 5.6, 2.0, 14.0, pid, Color("#84cc16"), 2.2, 0.95, true)
-				ExplosionFactory.spawn_fallout_motes(core.position, 5.8, Color("#84cc16"))
+				AudioManager.play("nuke_boom", 1.5, 1.35)
+				ExplosionFactory.trigger_screen_flash(Color("#a3e635"), 0.36, 0.20)
+				ExplosionFactory.trigger_camera_punch(-2.4, 0.55)
+				ExplosionFactory.explode(core.position, 6.2, 3.8, 16.0, pid, Color("#84cc16"), 2.4, 0.95, true)
+				ExplosionFactory.spawn_fallout_motes(core.position, 6.5, Color("#84cc16"))
 				core.queue_free()
 	)
 	tank.kick_recoil(1.1)
@@ -607,6 +592,7 @@ static func _spectre_arc_tether(tank: TankController, aim: Vector3, fx_root: Nod
 
 
 static func _spectre_lightning_orb(tank: TankController, aim: Vector3, fx_root: Node) -> void:
+	# BUFFED +50%: bigger orb, 6.8m zap range, faster ticks (0.95 dmg), 4.5 dmg EMP blast & 2.0s stun!
 	var pid := tank.player_id
 	var dir := Vector3(aim.x, 0.0, aim.z).normalized()
 	if dir.length_squared() < 0.01:
@@ -618,9 +604,9 @@ static func _spectre_lightning_orb(tank: TankController, aim: Vector3, fx_root: 
 		var sc := load("res://assets/projectiles/lightning_orb_core.glb") as PackedScene
 		if sc != null:
 			var vis := sc.instantiate() as Node3D
-			vis.scale = Vector3.ONE * 1.35
+			vis.scale = Vector3.ONE * 1.75
 			orb.add_child(vis)
-	AudioManager.play("chain_lightning", 0.5, 0.8)
+	AudioManager.play("chain_lightning", 0.8, 0.8)
 
 	var st := {"t": 0.0, "zap": 0.0}
 	var timer := Timer.new()
@@ -632,44 +618,46 @@ static func _spectre_lightning_orb(tank: TankController, aim: Vector3, fx_root: 
 			if is_instance_valid(orb):
 				orb.queue_free()
 			return
-		st.t += 0.05
-		st.zap += 0.05
-		orb.rotate_y(0.18)
-		orb.rotate_x(0.08)
-		orb.position += dir * (4.2 * 0.05)
-		if st.zap >= 0.45:
+		st.t = float(st.t) + 0.05
+		st.zap = float(st.zap) + 0.05
+		orb.rotate_y(0.22)
+		orb.rotate_x(0.10)
+		orb.position += dir * (4.6 * 0.05)
+		if float(st.zap) >= 0.32:
 			st.zap = 0.0
 			for n in orb.get_tree().get_nodes_in_group("tanks"):
-				if n is TankController and (n as TankController).player_id != pid and (n as TankController).is_alive():
+				if n is TankController and (n as TankController).player_id != pid and (n as TankController).is_alive() and not GameManager.is_friendly(pid, (n as TankController).player_id):
 					var en := n as TankController
-					if en.global_position.distance_to(orb.position) <= 5.0:
-						ExplosionFactory.spawn_lightning_arc(orb.position, en.global_position + Vector3(0, 0.8, 0), Color("#22d3ee"), 0.22, 7)
-						en.take_damage(0.65, pid)
-						AudioManager.play("chain_lightning", -2.5, randf_range(0.95, 1.2))
-		if st.t >= 3.8:
+					if en.global_position.distance_to(orb.position) <= 6.8:
+						ExplosionFactory.spawn_lightning_arc(orb.position, en.global_position + Vector3(0, 0.8, 0), Color("#22d3ee"), 0.24, 7)
+						en.take_damage(0.95, pid)
+						AudioManager.play("chain_lightning", -2.0, randf_range(0.95, 1.2))
+		if float(st.t) >= 4.2:
 			timer.stop()
-			ExplosionFactory.trigger_screen_flash(Color("#67e8f9"), 0.38, 0.24)
-			ExplosionFactory.trigger_camera_punch(-2.2, 0.72)
-			ExplosionFactory.explode(orb.position, 4.6, 2.0, 12.0, pid, Color("#22d3ee"), 1.2, 1.1, false)
+			ExplosionFactory.trigger_screen_flash(Color("#67e8f9"), 0.42, 0.26)
+			ExplosionFactory.trigger_camera_punch(-2.4, 0.72)
+			ExplosionFactory.explode(orb.position, 6.4, 4.5, 16.0, pid, Color("#22d3ee"), 1.6, 1.15, false)
 			for n2 in orb.get_tree().get_nodes_in_group("tanks"):
-				if n2 is TankController and (n2 as TankController).player_id != pid and (n2 as TankController).is_alive():
-					if (n2 as TankController).global_position.distance_to(orb.position) <= 5.2:
-						(n2 as TankController).apply_stun(1.4)
+				if n2 is TankController and (n2 as TankController).player_id != pid and (n2 as TankController).is_alive() and not GameManager.is_friendly(pid, (n2 as TankController).player_id):
+					if (n2 as TankController).global_position.distance_to(orb.position) <= 6.8:
+						(n2 as TankController).apply_stun(2.0)
 			orb.queue_free()
 	)
 
 
 static func _boomer_sawblade_cyclone(tank: TankController, root: Node, fx_root: Node) -> void:
+	# BUFFED +50%: 6 orbiting sawblades, 5.8s duration, +30% speed boost, 3.5 dmg blast outward!
 	var pid := tank.player_id
-	AudioManager.play("sawblade_whirr", 0.5, 0.9)
+	tank.apply_speed_boost(1.30, 5.8)
+	AudioManager.play("sawblade_whirr", 0.8, 0.9)
 	var ring_holder := Node3D.new()
 	fx_root.add_child(ring_holder)
 	ring_holder.global_position = tank.global_position + Vector3(0, 0.82, 0)
 	var blades: Array[Node3D] = []
 	var bsc := load("res://assets/projectiles/sawblade_cyclone_disc.glb") as PackedScene if ResourceLoader.exists("res://assets/projectiles/sawblade_cyclone_disc.glb") else null
-	for i in range(4):
+	for i in range(6):
 		var b := bsc.instantiate() as Node3D if bsc != null else Node3D.new()
-		b.scale = Vector3.ONE * 1.15
+		b.scale = Vector3.ONE * 1.25
 		ring_holder.add_child(b)
 		blades.append(b)
 
@@ -683,64 +671,65 @@ static func _boomer_sawblade_cyclone(tank: TankController, root: Node, fx_root: 
 			if is_instance_valid(ring_holder):
 				ring_holder.queue_free()
 			return
-		st.t += 0.04
-		st.ang += 0.22
-		st.hit += 0.04
+		st.t = float(st.t) + 0.04
+		st.ang = float(st.ang) + 0.25
+		st.hit = float(st.hit) + 0.04
 		ring_holder.global_position = tank.global_position + Vector3(0, 0.82, 0)
 		for i in range(blades.size()):
-			var a: float = float(st.ang) + float(i) * TAU * 0.25
-			blades[i].position = Vector3(cos(a) * 2.55, 0.0, sin(a) * 2.55)
-			blades[i].rotate_y(0.65)
-			if int(st.t * 25.0) % 2 == 0:
-				ExplosionFactory.spawn_trail_puff(blades[i].global_position, Color("#f97316"), 0.22, 0.16, true)
-		if st.hit >= 0.30:
+			var a: float = float(st.ang) + float(i) * (TAU / 6.0)
+			blades[i].position = Vector3(cos(a) * 2.95, 0.0, sin(a) * 2.95)
+			blades[i].rotate_y(0.75)
+			if int(float(st.t) * 25.0) % 2 == 0:
+				ExplosionFactory.spawn_trail_puff(blades[i].global_position, Color("#f97316"), 0.24, 0.16, true)
+		if float(st.hit) >= 0.26:
 			st.hit = 0.0
 			for n in tank.get_tree().get_nodes_in_group("tanks"):
-				if n is TankController and (n as TankController).player_id != pid and (n as TankController).is_alive():
+				if n is TankController and (n as TankController).player_id != pid and (n as TankController).is_alive() and not GameManager.is_friendly(pid, (n as TankController).player_id):
 					var en := n as TankController
 					var d := en.global_position.distance_to(tank.global_position)
-					if d <= 3.3:
-						en.take_damage(0.65, pid)
+					if d <= 3.8:
+						en.take_damage(1.05, pid)
 						var push := (en.global_position - tank.global_position)
 						push.y = 0.0
-						en.apply_knockback(push.normalized() * 10.0)
-		if st.t >= 4.2:
+						en.apply_knockback(push.normalized() * 11.5)
+		if float(st.t) >= 5.8:
 			timer.stop()
-			AudioManager.play("sawblade_whirr", 1.0, 1.35)
+			AudioManager.play("sawblade_whirr", 1.2, 1.35)
 			for i in range(blades.size()):
-				var a: float = float(st.ang) + float(i) * TAU * 0.25
+				var a: float = float(st.ang) + float(i) * (TAU / 6.0)
 				var out_d := Vector3(cos(a), 0.0, sin(a)).normalized()
 				var p := PROJ_SCENE.instantiate() as Projectile
 				root.add_child(p)
-				p.setup(tank.global_position + Vector3(0, 0.82, 0) + out_d * 2.4, out_d, 26.0, 1.8, pid, Color("#f97316"), "sawblade")
+				p.setup(tank.global_position + Vector3(0, 0.82, 0) + out_d * 2.6, out_d, 28.0, 3.5, pid, Color("#f97316"), "sawblade")
 			ring_holder.queue_free()
 	)
 
 
 static func _artillery_orbital_sweep(tank: TankController, aim: Vector3, fx_root: Node) -> void:
+	# BUFFED +50%: thicker live-steered sky beam lasting 3.5s dragging a wider burning trench at +60% dmg!
 	var pid := tank.player_id
 	var dir := Vector3(aim.x, 0.0, aim.z).normalized()
 	if dir.length_squared() < 0.01:
 		dir = Vector3.FORWARD
 	var beam := MeshInstance3D.new()
 	var cm := CylinderMesh.new()
-	cm.top_radius = 1.05
-	cm.bottom_radius = 1.35
-	cm.height = 36.0
+	cm.top_radius = 1.65
+	cm.bottom_radius = 1.95
+	cm.height = 38.0
 	beam.mesh = cm
 	var bmat := StandardMaterial3D.new()
-	bmat.albedo_color = Color(0.66, 0.34, 1.0, 0.88)
+	bmat.albedo_color = Color(0.66, 0.34, 1.0, 0.90)
 	bmat.emission_enabled = true
 	bmat.emission = Color("#a855f7")
-	bmat.emission_energy_multiplier = 4.2
+	bmat.emission_energy_multiplier = 4.6
 	bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	beam.material_override = bmat
-	beam.position = tank.global_position + dir * 4.5 + Vector3(0.0, 18.0, 0.0)
+	beam.position = tank.global_position + dir * 4.8 + Vector3(0.0, 19.0, 0.0)
 	fx_root.add_child(beam)
-	ExplosionFactory.trigger_screen_flash(Color("#c084fc"), 0.34, 0.24)
-	ExplosionFactory.trigger_camera_punch(-2.6, 0.65, dir)
-	AudioManager.play("orbital_laser", 1.5, 1.0)
+	ExplosionFactory.trigger_screen_flash(Color("#c084fc"), 0.36, 0.24)
+	ExplosionFactory.trigger_camera_punch(-2.8, 0.65, dir)
+	AudioManager.play("orbital_laser", 1.8, 0.96)
 
 	var st := {"t": 0.0, "tick": 0.0}
 	var timer := Timer.new()
@@ -752,16 +741,17 @@ static func _artillery_orbital_sweep(tank: TankController, aim: Vector3, fx_root
 			if is_instance_valid(beam):
 				beam.queue_free()
 			return
-		st.t += 0.05
-		st.tick += 0.05
-		beam.position += dir * (7.5 * 0.05)
-		if st.tick >= 0.25:
+		st.t = float(st.t) + 0.05
+		st.tick = float(st.tick) + 0.05
+		var live_dir := tank._aim_dir if is_instance_valid(tank) and tank.is_alive() else dir
+		beam.position += live_dir * (8.5 * 0.05)
+		if float(st.tick) >= 0.22:
 			st.tick = 0.0
 			var ground := Vector3(beam.position.x, 0.05, beam.position.z)
-			ExplosionFactory.add_scorch_stain(ground, 1.85, Color(0.18, 0.09, 0.24, 0.72))
-			ExplosionFactory.explode(ground, 2.2, 1.15, 7.0, pid, Color("#a855f7"), 2.2, 0.55, true)
-			ExplosionFactory.spawn_hazard_zone(ground, 1.9, 2.5, 0.9, 0.88, Color("#f97316"), pid, "fire")
-		if st.t >= 2.2:
+			ExplosionFactory.add_scorch_stain(ground, 2.5, Color(0.18, 0.09, 0.24, 0.76))
+			ExplosionFactory.explode(ground, 3.0, 1.9, 8.5, pid, Color("#a855f7"), 2.8, 0.5, true)
+			ExplosionFactory.spawn_hazard_zone(ground, 2.4, 3.2, 1.25, 0.92, Color("#f97316"), pid, "fire")
+		if float(st.t) >= 3.5:
 			timer.stop()
 			beam.queue_free()
 	)
@@ -824,7 +814,7 @@ static func _ninja_samurai_slash(tank: TankController, aim: Vector3, _root: Node
 	var dir := Vector3(aim.x, 0.0, aim.z).normalized()
 	if dir.length_squared() < 0.01:
 		dir = Vector3.FORWARD
-	var end_pos := _ninja_raycast_dash_end(tank, start_pos, dir, 7.5)
+	var end_pos := _ninja_raycast_dash_end(tank, start_pos, dir, 11.0)
 	var seg := end_pos - start_pos
 	var seg_len := maxf(0.1, Vector2(seg.x, seg.z).length())
 	var seg_dir := Vector3(seg.x, 0.0, seg.z).normalized()
@@ -867,13 +857,13 @@ static func _ninja_samurai_slash(tank: TankController, aim: Vector3, _root: Node
 		if not (node is TankController):
 			continue
 		var enemy := node as TankController
-		if not enemy.is_alive() or enemy.player_id == pid:
+		if not enemy.is_alive() or enemy.player_id == pid or GameManager.is_friendly(pid, enemy.player_id):
 			continue
 		var rel := enemy.global_position - start_pos
 		var proj := clampf(Vector2(rel.x, rel.z).dot(Vector2(seg_dir.x, seg_dir.z)), -0.6, seg_len + 0.6)
 		var closest := start_pos + seg_dir * proj
 		var perp := Vector2(enemy.global_position.x - closest.x, enemy.global_position.z - closest.z).length()
-		if perp <= 1.65:
+		if perp <= 2.4:
 			enemy.apply_stun(1.45)
 			marked.append(enemy)
 			cut_lines.append(_spawn_cut_line_marker(fx_root, enemy.global_position + Vector3(0.0, 0.68, 0.0)))
@@ -914,7 +904,9 @@ static func _ninja_samurai_slash(tank: TankController, aim: Vector3, _root: Node
 				if not is_instance_valid(victim) or not victim.is_alive():
 					continue
 				_spawn_pancake_split(fx_root, victim.global_position, victim.player_color, seg_dir)
-				victim.take_damage(3.5, pid)
+				victim.take_damage(6.5, pid)
+				if is_instance_valid(tank) and tank.is_alive():
+					tank.apply_speed_boost(1.45, 2.5)
 				if victim.is_alive():
 					victim.apply_knockback(seg_dir.cross(Vector3.UP).normalized() * 9.0)
 				if is_instance_valid(tank):
@@ -1067,6 +1059,193 @@ static func _spawn_pancake_split(root: Node, pos: Vector3, col: Color, slash_dir
 	tw.chain().tween_callback(holder.queue_free)
 
 
+static func _cowboy_lasso_quickdraw(tank: TankController, aim: Vector3, root: Node, fx_root: Node) -> void:
+	# Throws a golden lasso that yanks the nearest enemy in aim cone right in front of Cowboy + stuns 0.65s, then fans 4 point-blank slugs!
+	var pid := tank.player_id
+	var dir := Vector3(aim.x, 0.0, aim.z).normalized()
+	if dir.length_squared() < 0.01:
+		dir = tank._aim_dir
+	var start_p := _muzzle_pos(tank, dir)
+	var caught: TankController = null
+	var best_d := 13.5
+	for n in tank.get_tree().get_nodes_in_group("tanks"):
+		if n is TankController and (n as TankController).player_id != pid and (n as TankController).is_alive() and not GameManager.is_friendly(pid, (n as TankController).player_id):
+			var en := n as TankController
+			var rel := en.global_position - start_p
+			rel.y = 0.0
+			var d := rel.length()
+			if d > 0.5 and d < best_d and rel.normalized().dot(dir) > 0.62:
+				best_d = d
+				caught = en
+	var end_p := caught.global_position + Vector3(0, 0.85, 0) if caught != null else start_p + dir * 12.0
+	_spawn_slash_ribbon(fx_root, start_p, end_p, 0.22, 0.36, Color("#facc15"))
+	AudioManager.play("ninja_unsheathe", -0.5, 0.88)
+	if caught != null:
+		var pull_to := tank.global_position + dir * 2.8
+		pull_to.y = 0.0
+		var ptw := caught.create_tween()
+		ptw.tween_property(caught, "global_position", pull_to, 0.24).set_ease(Tween.EASE_OUT)
+		caught.apply_stun(0.65)
+		caught.take_damage(1.0, pid)
+		NetworkManager.send_phone_fx(caught.player_id, "marked", 650, "LASSOED!")
+
+	for i in range(4):
+		var tw := tank.create_tween()
+		tw.tween_interval(0.26 + float(i) * 0.075)
+		tw.tween_callback(func():
+			if not is_instance_valid(tank) or not tank.is_alive() or GameManager.phase != GameManager.Phase.PLAYING:
+				return
+			var d := dir.rotated(Vector3.UP, deg_to_rad((float(i) - 1.5) * 6.0))
+			var p := PROJ_SCENE.instantiate() as Projectile
+			root.add_child(p)
+			p.setup(_muzzle_pos(tank, d), d, 30.0, 1.45, pid, Color("#facc15"), "fan_slug")
+			_eject_brass_casing(fx_root, tank.global_position + Vector3(0.0, 1.05, 0.0), d)
+			ExplosionFactory.spawn_muzzle_ring(_muzzle_pos(tank, d), d, Color("#fde68a"))
+			tank.play_caster_sfx("revolver_fan", -1.5, randf_range(0.92, 1.12))
+			tank.kick_recoil(0.95)
+		)
+
+
+static func _boomer_magnet_saw(tank: TankController, aim: Vector3, fx_root: Node) -> void:
+	# 1 oversized glowing boomerang that auto-bounces between up to 3 nearby enemies, then returns w/ catch speed boost!
+	var pid := tank.player_id
+	var dir := Vector3(aim.x, 0.0, aim.z).normalized()
+	if dir.length_squared() < 0.01:
+		dir = tank._aim_dir
+	AudioManager.play("sawblade_whirr", 0.5, 1.12)
+	var disc := Node3D.new()
+	disc.position = _muzzle_pos(tank, dir)
+	fx_root.add_child(disc)
+	var bsc := load("res://assets/projectiles/sawblade_cyclone_disc.glb") as PackedScene if ResourceLoader.exists("res://assets/projectiles/sawblade_cyclone_disc.glb") else null
+	if bsc != null:
+		var m := bsc.instantiate() as Node3D
+		m.scale = Vector3.ONE * 1.45
+		disc.add_child(m)
+
+	var hits: Array[int] = []
+	var st := {"phase": 0, "bounces": 0, "target_id": -1, "t": 0.0}
+	var timer := Timer.new()
+	timer.wait_time = 0.03
+	timer.autostart = true
+	disc.add_child(timer)
+	timer.timeout.connect(func():
+		if not is_instance_valid(disc) or GameManager.phase != GameManager.Phase.PLAYING:
+			if is_instance_valid(disc):
+				disc.queue_free()
+			return
+		st.t = float(st.t) + 0.03
+		disc.rotate_y(0.65)
+		if int(float(st.t) * 33.0) % 2 == 0:
+			ExplosionFactory.spawn_trail_puff(disc.position, Color("#facc15"), 0.22, 0.16, true)
+
+		if int(st.phase) == 0:
+			var tgt_node: TankController = null
+			var best_d := 14.0
+			for n in disc.get_tree().get_nodes_in_group("tanks"):
+				if n is TankController and (n as TankController).player_id != pid and (n as TankController).is_alive() and not GameManager.is_friendly(pid, (n as TankController).player_id):
+					var en := n as TankController
+					if en.player_id in hits:
+						continue
+					var d := en.global_position.distance_to(disc.position)
+					if d < best_d:
+						best_d = d
+						tgt_node = en
+			if tgt_node != null:
+				var aim_p := tgt_node.global_position + Vector3(0.0, 0.82, 0.0)
+				disc.position = disc.position.move_toward(aim_p, 28.0 * 0.03)
+				if disc.position.distance_to(aim_p) <= 1.25:
+					hits.append(tgt_node.player_id)
+					tgt_node.take_damage(2.6, pid)
+					ExplosionFactory.spawn_lightning_arc(disc.position, aim_p, Color("#facc15"), 0.18, 5)
+					AudioManager.play("weapon_ricochet", 0.0, 1.0 + float(hits.size()) * 0.12)
+					st.bounces = int(st.bounces) + 1
+					if int(st.bounces) >= 3:
+						st.phase = 1
+			else:
+				disc.position += dir * (24.0 * 0.03)
+				if float(st.t) >= 0.72:
+					st.phase = 1
+		else:
+			if not is_instance_valid(tank) or not tank.is_alive():
+				timer.stop()
+				disc.queue_free()
+				return
+			var ret_p := tank.global_position + Vector3(0.0, 0.82, 0.0)
+			disc.position = disc.position.move_toward(ret_p, 32.0 * 0.03)
+			if disc.position.distance_to(ret_p) <= 1.4 or float(st.t) >= 2.8:
+				tank.apply_speed_boost(1.28, 1.8)
+				timer.stop()
+				disc.queue_free()
+	)
+	tank.kick_recoil(1.0)
+
+
+static func _toxic_acid_bubble(tank: TankController, aim: Vector3, fx_root: Node) -> void:
+	# Wobbling neon-green acid bubble sticks, slows & traps enemies inside, flashes dripping green phone FX & pops!
+	var pid := tank.player_id
+	var dir := Vector3(aim.x, 0.0, aim.z).normalized()
+	if dir.length_squared() < 0.01:
+		dir = tank._aim_dir
+	var bubble := Node3D.new()
+	bubble.position = _muzzle_pos(tank, dir)
+	fx_root.add_child(bubble)
+	var mesh := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.85
+	sm.height = 1.7
+	mesh.mesh = sm
+	var bmat := StandardMaterial3D.new()
+	bmat.albedo_color = Color(0.24, 0.94, 0.36, 0.56)
+	bmat.emission_enabled = true
+	bmat.emission = Color("#22c55e")
+	bmat.emission_energy_multiplier = 2.6
+	bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bmat.roughness = 0.14
+	mesh.material_override = bmat
+	bubble.add_child(mesh)
+
+	var dest := tank.global_position + dir * 10.5
+	var st := {"phase": 0, "t": 0.0, "fx_tick": 0.0}
+	var timer := Timer.new()
+	timer.wait_time = 0.04
+	timer.autostart = true
+	bubble.add_child(timer)
+	timer.timeout.connect(func():
+		if not is_instance_valid(bubble) or GameManager.phase != GameManager.Phase.PLAYING:
+			if is_instance_valid(bubble):
+				bubble.queue_free()
+			return
+		st.t = float(st.t) + 0.04
+		if int(st.phase) == 0:
+			bubble.position = bubble.position.move_toward(Vector3(dest.x, 0.65, dest.z), 20.0 * 0.04)
+			if bubble.position.distance_to(Vector3(dest.x, 0.65, dest.z)) < 0.3 or float(st.t) >= 0.62:
+				st.phase = 1
+				st.t = 0.0
+				AudioManager.play("acid_hose", 0.5, 0.92)
+		else:
+			var sc := lerpf(1.0, 2.8, clampf(float(st.t) / 1.0, 0.0, 1.0)) + sin(float(st.t) * 26.0) * 0.18
+			mesh.scale = Vector3(sc, sc * 0.45, sc)
+			st.fx_tick = float(st.fx_tick) + 0.04
+			var ping := float(st.fx_tick) >= 0.30
+			if ping:
+				st.fx_tick = 0.0
+			for n in bubble.get_tree().get_nodes_in_group("tanks"):
+				if n is TankController and (n as TankController).player_id != pid and (n as TankController).is_alive() and not GameManager.is_friendly(pid, (n as TankController).player_id):
+					var en := n as TankController
+					if en.global_position.distance_to(bubble.position) <= 4.8:
+						en.apply_slow(0.42, 0.35)
+						if ping:
+							NetworkManager.send_phone_fx(en.player_id, "rad", 900, "ACID TRAP!")
+			if float(st.t) >= 1.0:
+				timer.stop()
+				AudioManager.play("acid_hose", 1.2, 0.72)
+				ExplosionFactory.explode(bubble.position, 5.2, 3.4, 10.0, pid, Color("#4ade80"), 1.6, 0.75, false)
+				ExplosionFactory.spawn_hazard_zone(bubble.position, 4.4, 5.0, 1.35, 0.55, Color("#22c55e"), pid, "acid")
+				bubble.queue_free()
+	)
+	tank.kick_recoil(1.0)
+
+
 static func execute_air_volley(tank: TankController, target_world: Vector3, radius: float = 4.5) -> void:
 	var root := _scene_root(tank)
 	var pid := tank.player_id
@@ -1086,23 +1265,24 @@ static func execute_air_volley(tank: TankController, target_world: Vector3, radi
 		tw_pod.tween_interval(2.8)
 		tw_pod.tween_property(tank._barrel_node, "rotation:x", 0.0, 0.7)
 
-	for v in range(3):
-		var v_delay := 0.55 + v * 0.85
-		ExplosionFactory.spawn_warning_ring(clamped, rad, v_delay + 1.0, Color("#ef4444"), v == 0)
-		for m in range(4):
+	# 20-shot Air Volley (4 volleys x 5 guided missiles, +40% blast & +55% dmg!)
+	for v in range(4):
+		var v_delay := 0.45 + v * 0.62
+		ExplosionFactory.spawn_warning_ring(clamped, rad, v_delay + 0.95, Color("#ef4444"), v == 0)
+		for m in range(5):
 			var angle := randf() * TAU
 			var dist := sqrt(randf()) * rad
 			var drop := clamped + Vector3(cos(angle) * dist, 0.0, sin(angle) * dist)
-			var start_sky := drop + Vector3(randf_range(-2.0, 2.0), 22.0, randf_range(-2.0, 2.0))
+			var start_sky := drop + Vector3(randf_range(-2.2, 2.2), 24.0, randf_range(-2.2, 2.2))
 			if v == 0 or m % 2 == 0:
-				ExplosionFactory.spawn_warning_ring(drop, 1.1, v_delay + 0.65, Color("#ff2a2a"), false)
+				ExplosionFactory.spawn_warning_ring(drop, 1.45, v_delay + 0.58, Color("#ff2a2a"), false)
 			var tw := tank.create_tween()
-			tw.tween_interval(v_delay + m * 0.08)
+			tw.tween_interval(v_delay + m * 0.06)
 			tw.tween_callback(func():
 				if not is_instance_valid(tank) or GameManager.phase != GameManager.Phase.PLAYING:
 					return
 				var p := PROJ_SCENE.instantiate() as Projectile
 				root.add_child(p)
-				p.setup_arc(start_sky, drop, 1.5, 0.65, 1.5, 2.4, pid, Color("#ef4444"), "missile")
+				p.setup_arc(start_sky, drop, 1.8, 0.58, 2.4, 3.4, pid, Color("#ef4444"), "missile")
 			)
 	NetworkManager.queue_haptic(pid, "ultra")

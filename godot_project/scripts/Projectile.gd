@@ -241,8 +241,8 @@ func _configure_kind() -> void:
 		"golden_slug":
 			pierce_tanks = true
 			pierce_cover_left = 4
-			knockback = 12.5
-			visual_scale = 2.45
+			knockback = 13.5
+			visual_scale = 3.68
 		"sawblade":
 			pierce_tanks = true
 			pierce_cover_left = 3
@@ -420,17 +420,24 @@ func _physics_process(delta: float) -> void:
 
 
 func _detonate_arc() -> void:
+	var wp_ab := get_tree().current_scene.get_node_or_null("ArenaBuilder") as ArenaBuilder if get_tree().current_scene != null else null
+	if wp_ab != null and wp_ab.is_point_in_water(target_pos):
+		ExplosionFactory.spawn_water_splash(target_pos, clampf(blast_radius * 0.45, 0.9, 2.2))
 	match kind:
 		"nuke", "mini_nuke":
-			AudioManager.play("nuke_boom", 3.5, 0.92)
-			AudioManager.play("rad_geiger", 1.0, 1.0)
-			ExplosionFactory.trigger_screen_flash(Color("#ecfccb"), 0.72, 0.42)
+			AudioManager.play("nuke_boom", 3.5, 0.90)
+			AudioManager.play("rad_geiger", 1.5, 1.0)
+			ExplosionFactory.trigger_screen_flash(Color("#ecfccb"), 0.78, 0.45)
 			ExplosionFactory.trigger_hitstop(0.11, 0.08)
-			ExplosionFactory.trigger_camera_punch(-4.8, 1.35)
-			ExplosionFactory.explode(target_pos, blast_radius, damage, knockback, owner_player_id, Color("#a3e635"), cover_mult, 2.35, true)
-			ExplosionFactory.add_scorch_stain(target_pos, 7.8, Color(0.08, 0.14, 0.04, 0.82))
-			ExplosionFactory.spawn_hazard_zone(target_pos, 5.8, 6.2, 1.9, 0.65, Color("#84cc16"), owner_player_id, "rad")
-			ExplosionFactory.spawn_fallout_motes(target_pos, 9.5, Color("#84cc16"))
+			ExplosionFactory.trigger_camera_punch(-4.8, 1.25)
+			ExplosionFactory.explode(target_pos, blast_radius, damage, knockback, owner_player_id, Color("#a3e635"), cover_mult, 2.2, true)
+			ExplosionFactory.add_scorch_stain(target_pos, 9.8, Color(0.08, 0.14, 0.04, 0.85))
+			ExplosionFactory.spawn_hazard_zone(target_pos, 7.8, 8.5, 2.4, 0.60, Color("#84cc16"), owner_player_id, "rad")
+			ExplosionFactory.spawn_fallout_motes(target_pos, 12.2, Color("#84cc16"))
+			for n in get_tree().get_nodes_in_group("tanks"):
+				if n is TankController and (n as TankController).player_id != owner_player_id and (n as TankController).is_alive() and not GameManager.is_friendly(owner_player_id, (n as TankController).player_id):
+					if (n as TankController).global_position.distance_to(target_pos) <= blast_radius + 1.0:
+						NetworkManager.send_phone_fx((n as TankController).player_id, "rad", 2200, "MELTDOWN!")
 			_spawn_mushroom_cloud(target_pos)
 		"cluster_mortar":
 			ExplosionFactory.explode(target_pos, blast_radius, damage * 0.7, knockback, owner_player_id, Color("#f59e0b"), cover_mult, 0.9, true)
@@ -539,6 +546,9 @@ func _on_body_entered(body: Node) -> void:
 
 
 func _trigger_special_on_impact() -> void:
+	var wp_ab := get_tree().current_scene.get_node_or_null("ArenaBuilder") as ArenaBuilder if get_tree().current_scene != null else null
+	if wp_ab != null and wp_ab.is_point_in_water(global_position):
+		ExplosionFactory.spawn_water_splash(global_position, 1.0)
 	match kind:
 		"shrapnel", "flak_airburst":
 			_spawn_shrapnel_cone(-direction)

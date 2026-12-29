@@ -202,6 +202,9 @@ func _arm_red_gas_explosion(attacker_id: int) -> void:
 func _break_now(attacker_id: int) -> void:
 	state = 2
 	_regen_timer = regen_delay
+	var ab_n := get_tree().current_scene.get_node_or_null("ArenaBuilder") as ArenaBuilder if get_tree().current_scene != null else null
+	if ab_n != null:
+		ab_n.mark_nav_dirty()
 	_apply_state_visibility()
 	_disable_collision()
 	AudioManager.play("prop_rubble", -1.0, randf_range(0.92, 1.08))
@@ -258,6 +261,9 @@ func reset_prop() -> void:
 	hp = max_hp
 	state = 0
 	_regen_timer = 0.0
+	var ab_n := get_tree().current_scene.get_node_or_null("ArenaBuilder") as ArenaBuilder if get_tree().current_scene != null else null
+	if ab_n != null:
+		ab_n.mark_nav_dirty()
 	_apply_state_visibility()
 	if not is_floor_pad and _body != null:
 		_body.set_deferred("collision_layer", 8 if is_destructible else 1)

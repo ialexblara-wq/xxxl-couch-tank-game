@@ -40,6 +40,12 @@ var player_color := Color("#ff4d4d")
 var is_local_pc := false
 var is_ai_bot := false
 var _ai_strafe_dir := 1.0
+var _ai_path: PackedVector3Array = PackedVector3Array()
+var _ai_path_timer := 0.0
+var _ai_path_idx := 0
+var _water_fx_timer := 0.0
+var _water_sfx_timer := 0.0
+var _in_water := false
 var _ai_strafe_timer := 1.6
 var _ai_super_think := 2.0
 var _ai_last_pos := Vector3.ZERO
@@ -47,7 +53,7 @@ var _ai_stuck_timer := 0.0
 var _ai_unstuck_left := 0.0
 var _ai_unstuck_dir := Vector3.BACK
 
-var max_hp := 4.0
+var max_hp := 10.0
 var hp := 4.0
 var move_speed := 7.6
 var turn_speed := 4.2
@@ -403,20 +409,25 @@ func _compute_ai_input(delta: float) -> Dictionary:
 	var want_dir := Vector3.ZERO
 
 	# Objective steering priority (Conquest Attackers rush ring; Defenders patrol/contest ring!)
+	var diff_i: int = GameManager.bot_difficulty
+	var spread_rad := 0.28 if diff_i == 0 else (0.12 if diff_i == 1 else (0.06 if diff_i == 2 else 0.02))
+	var lead_mult := 0.25 if diff_i == 0 else (0.65 if diff_i == 1 else (0.90 if diff_i == 2 else 1.0))
+	var fire_prob := 0.45 if diff_i == 0 else (0.78 if diff_i == 1 else (0.95 if diff_i == 2 else 1.0))
+	var ab_cd := 4.8 if diff_i == 0 else (2.8 if diff_i == 1 else (1.7 if diff_i == 2 else 1.05))
+	var goal_pos := Vector3.ZERO
+	var has_goal := false
+
 	if is_attacker and dist_to_ring > GameManager.conquest_ring_radius * 0.72:
-		var to_r := ring_pos - global_position
-		to_r.y = 0.0
-		want_dir = to_r.normalized()
+		goal_pos = ring_pos
+		has_goal = true
 	elif is_defender:
 		var ring_threat := (GameManager.conquest_ring_status == "CAPTURING" or GameManager.conquest_ring_status == "CONTESTED" or GameManager.conquest_ring_progress > 2.0)
 		if ring_threat and dist_to_ring > GameManager.conquest_ring_radius * 0.6:
-			var to_r := ring_pos - global_position
-			to_r.y = 0.0
-			want_dir = to_r.normalized()
+			goal_pos = ring_pos
+			has_goal = true
 		elif dist_to_ring > 11.5:
-			var to_r := ring_pos - global_position
-			to_r.y = 0.0
-			want_dir = to_r.normalized()
+			goal_pos = ring_pos
+			has_goal = true
 		else:
 			var rad_v := global_position - ring_pos
 			rad_v.y = 0.0
@@ -424,47 +435,49 @@ func _compute_ai_input(delta: float) -> Dictionary:
 				want_dir = rad_v.normalized().cross(Vector3.UP) * _ai_strafe_dir
 
 	if target != null:
-		# Basic target velocity leading with slight intentional spread so fights stay fair!
+		# Difficulty-scaled velocity leading & spread!
 		var tpos := target.global_position
 		var dist_now := global_position.distance_to(tpos)
-		var lead_t := clampf(dist_now / maxf(12.0, proj_speed), 0.0, 0.55)
-		var predicted := tpos + Vector3(target_vel.x, 0.0, target_vel.z) * lead_t * 0.75
+		var lead_t := clampf(dist_now / maxf(12.0, proj_speed), 0.0, 0.58)
+		var predicted := tpos + Vector3(target_vel.x, 0.0, target_vel.z) * lead_t * lead_mult
 		var to_t := predicted - global_position
 		to_t.y = 0.0
 		var dir := to_t.normalized() if to_t.length_squared() > 0.01 else Vector3.FORWARD
-		# Slight intentional spread (~4.2 deg)
-		var spread_dir := dir.rotated(Vector3.UP, randf_range(-0.072, 0.072))
+		var spread_dir := dir.rotated(Vector3.UP, randf_range(-spread_rad, spread_rad))
 		aim_v = Vector2(spread_dir.x, spread_dir.z)
 
-		# Combat IQ: LOS raycast + don't shoot if a teammate is in the barrel line!
-		if dist_now <= 23.0 and _ai_has_clean_shot(dir, dist_now):
+		# Combat IQ: LOS raycast + don't shoot through friendly teammates + difficulty trigger discipline
+		if dist_now <= 25.0 and _ai_has_clean_shot(dir, dist_now) and randf() <= fire_prob:
 			fire = true
 
 		# Movement if not overriding with Conquest objective sprint
-		if want_dir.length_squared() < 0.04:
+		if not has_goal and want_dir.length_squared() < 0.04:
 			var side := dir.cross(Vector3.UP).normalized() * _ai_strafe_dir
-			var low_hp := (hp / maxf(1.0, max_hp)) <= 0.35 and GameManager.match_mode != GameManager.MatchMode.ZOMBIES
-			var ideal_min := 5.5 if GameManager.match_mode == GameManager.MatchMode.ZOMBIES else 7.0
-			var ideal_max := 10.5 if GameManager.match_mode == GameManager.MatchMode.ZOMBIES else 14.0
+			var low_hp := (hp / maxf(1.0, max_hp)) <= 0.36 and GameManager.match_mode != GameManager.MatchMode.ZOMBIES and diff_i >= 1
+			var ideal_min := 5.5 if GameManager.match_mode == GameManager.MatchMode.ZOMBIES else 7.2
+			var ideal_max := 10.5 if GameManager.match_mode == GameManager.MatchMode.ZOMBIES else 14.5
 			if low_hp and dist_now < 14.0:
-				want_dir = (-dir * 0.85 + side * 0.55).normalized()
+				goal_pos = global_position + (-dir * 6.5 + side * 4.5)
+				has_goal = true
 			elif dist_now < ideal_min:
-				want_dir = (-dir * 0.82 + side * 0.58).normalized()
-			elif dist_now > ideal_max:
-				want_dir = (dir * 0.85 + side * 0.35).normalized()
+				want_dir = (-dir * 0.80 + side * 0.60).normalized()
+			elif dist_now > ideal_max or not fire:
+				# Use real A* pathfinding to flank around sheds/walls/bunkers toward target!
+				goal_pos = tpos
+				has_goal = true
 			else:
-				want_dir = side * 0.78
+				want_dir = side * (0.55 if diff_i == 0 else (0.78 if diff_i == 1 else 0.96))
 
-		if _ai_super_think <= 0.0 and dist_now <= 13.5 and fire and GameManager.players.has(player_id):
+		if _ai_super_think <= 0.0 and dist_now <= 14.5 and fire and GameManager.players.has(player_id):
 			var s: Dictionary = GameManager.players[player_id]
 			if bool(s.ultra_ready) and tank_id != "burster":
 				use_ability = true
 				ab_kind = "ultra"
-				_ai_super_think = 2.6
+				_ai_super_think = ab_cd
 			elif float(s.super_cd) <= 0.05:
 				use_ability = true
 				ab_kind = "super"
-				_ai_super_think = 2.2
+				_ai_super_think = ab_cd * 0.85
 	elif GameManager.match_mode == GameManager.MatchMode.ZOMBIES:
 		var buddy: Node3D = null
 		var bd := 999.0
@@ -475,24 +488,52 @@ func _compute_ai_input(delta: float) -> Dictionary:
 					bd = d
 					buddy = tn as Node3D
 		if buddy != null and bd > 4.8:
-			var to_b := buddy.global_position - global_position
-			to_b.y = 0.0
-			want_dir = to_b.normalized()
+			goal_pos = buddy.global_position
+			has_goal = true
+
+	# Real A* grid pathfinding around walls, buildings, sheds & bunkers!
+	_ai_path_timer -= delta
+	if has_goal:
+		var ab_nav := get_tree().current_scene.get_node_or_null("ArenaBuilder") as ArenaBuilder if get_tree().current_scene != null else null
+		if ab_nav != null and (_ai_path_timer <= 0.0 or _ai_path.is_empty()):
+			_ai_path_timer = 0.42
+			_ai_path = ab_nav.find_path(global_position, goal_pos)
+			_ai_path_idx = 0
+		if _ai_path.size() > 0:
+			while _ai_path_idx < _ai_path.size() - 1:
+				var wp := _ai_path[_ai_path_idx]
+				if Vector2(wp.x - global_position.x, wp.z - global_position.z).length() < 2.1:
+					_ai_path_idx += 1
+				else:
+					break
+			var next_wp := _ai_path[mini(_ai_path_idx, _ai_path.size() - 1)]
+			var to_wp := next_wp - global_position
+			to_wp.y = 0.0
+			if to_wp.length_squared() > 0.04:
+				want_dir = to_wp.normalized()
+		else:
+			var to_g := goal_pos - global_position
+			to_g.y = 0.0
+			if to_g.length_squared() > 0.04:
+				want_dir = to_g.normalized()
 
 	if want_dir.length_squared() > 0.04:
 		var steer := _ai_steer_obstacles(want_dir.normalized())
 		move_v = Vector2(steer.x, steer.z)
 		if target == null:
 			aim_v = move_v
-		# Track stuck progress
+		# Faster, sharper 2-stage unstuck recovery so bots NEVER get trapped on corners or props!
 		_ai_stuck_timer += delta
-		if _ai_stuck_timer >= 1.5:
+		if _ai_stuck_timer >= 0.95:
 			var moved := Vector2(global_position.x - _ai_last_pos.x, global_position.z - _ai_last_pos.z).length()
 			_ai_last_pos = global_position
 			_ai_stuck_timer = 0.0
-			if moved < 0.5:
-				_ai_unstuck_left = 1.0
-				_ai_unstuck_dir = (-steer).rotated(Vector3.UP, deg_to_rad(55.0 * _ai_strafe_dir)).normalized()
+			if moved < 0.55:
+				_ai_strafe_dir = -_ai_strafe_dir
+				_ai_unstuck_left = 1.15
+				_ai_unstuck_dir = (-steer).rotated(Vector3.UP, deg_to_rad(72.0 * _ai_strafe_dir)).normalized()
+				_ai_path.clear()
+				_ai_path_timer = 0.0
 	else:
 		_ai_last_pos = global_position
 		_ai_stuck_timer = 0.0
@@ -620,9 +661,9 @@ func _build_diegetic_hp_bar() -> void:
 	_hp_pips.clear()
 
 	var count := int(max_hp)
-	var pip_w := 0.28
-	var gap := 0.06
-	var total_w := count * pip_w + (count - 1) * gap
+	var gap := 0.04
+	var total_w := 1.98
+	var pip_w := (total_w - float(maxi(0, count - 1)) * gap) / float(maxi(1, count))
 
 	var bg := MeshInstance3D.new()
 	var bg_mesh := BoxMesh.new()
@@ -691,11 +732,18 @@ func heal(amount: float) -> void:
 		GameManager.players[player_id].hp = int(ceilf(hp))
 
 
-func trigger_ram_boost(dir: Vector3, duration: float = 0.55) -> void:
+var _ram_hit_ids: Dictionary = {}
+var _ram_crushed_wall_ids: Dictionary = {}
+var _ram_pinned: Array[TankController] = []
+
+func trigger_ram_boost(dir: Vector3, duration: float = 0.72) -> void:
 	_ram_dir = Vector3(dir.x, 0.0, dir.z).normalized()
 	if _ram_dir.length_squared() < 0.01:
 		_ram_dir = Vector3.FORWARD
 	_ram_timer = duration
+	_ram_hit_ids.clear()
+	_ram_crushed_wall_ids.clear()
+	_ram_pinned.clear()
 	rotation.y = atan2(-_ram_dir.x, -_ram_dir.z)
 	_clear_ram_plow()
 	if ResourceLoader.exists("res://assets/projectiles/ram_shock_plow.glb"):
@@ -710,6 +758,12 @@ func trigger_ram_boost(dir: Vector3, duration: float = 0.55) -> void:
 
 
 func _clear_ram_plow() -> void:
+	for pv in _ram_pinned:
+		if is_instance_valid(pv) and pv.is_alive():
+			pv.apply_knockback(_ram_dir * 20.0)
+	_ram_pinned.clear()
+	_ram_hit_ids.clear()
+	_ram_crushed_wall_ids.clear()
 	if _ram_plow != null and is_instance_valid(_ram_plow):
 		_ram_plow.queue_free()
 	_ram_plow = null
@@ -781,7 +835,11 @@ func _physics_process(delta: float) -> void:
 	_knock_vel = _knock_vel.move_toward(Vector3.ZERO, 48.0 * delta)
 	if _shield_timer > 0.0:
 		_shield_timer = maxf(0.0, _shield_timer - delta)
+		# Phase cleanly through other tanks while spawn-shielded so spawns NEVER wedge/clip!
+		collision_mask = 1 | 8
 		_update_shield_visual()
+	else:
+		collision_mask = 1 | 2 | 8
 	if _slow_timer > 0.0:
 		_slow_timer -= delta
 		if _slow_timer <= 0.0:
@@ -862,7 +920,7 @@ func _physics_process(delta: float) -> void:
 			want_super = true
 			inp.super_pressed = false
 
-	# Slugger Wrecking Ram overrides movement & smashes destructibles + launches enemies like pinballs
+	# Slugger Pinball Ram overrides movement, pins enemies & smashes destructibles
 	if _ram_timer > 0.0:
 		_ram_timer -= delta
 		velocity = _ram_dir * (move_speed * 3.0)
@@ -874,7 +932,11 @@ func _physics_process(delta: float) -> void:
 		if _ram_timer <= 0.0:
 			_clear_ram_plow()
 	else:
-		var eff_speed := move_speed * _slow_factor * _boost_mult
+		# Interactive shallow-water physics (Forest Sawmill creeks!)
+		var ab_w := get_tree().current_scene.get_node_or_null("ArenaBuilder") as ArenaBuilder if get_tree().current_scene != null else null
+		_in_water = (ab_w != null and ab_w.is_point_in_water(global_position))
+		var water_drag := 0.80 if _in_water else 1.0
+		var eff_speed := move_speed * _slow_factor * _boost_mult * water_drag
 		var target_vel := Vector3.ZERO
 		if _stun_timer <= 0.0 and move_vec.length() > 0.12:
 			var m := move_vec.limit_length(1.0)
@@ -882,13 +944,36 @@ func _physics_process(delta: float) -> void:
 			var target_yaw := atan2(-m.x, -m.y)
 			rotation.y = lerp_angle(rotation.y, target_yaw, clampf(turn_speed * delta * 2.2, 0.0, 1.0))
 
-		velocity.x = move_toward(velocity.x, target_vel.x, 38.0 * delta) + _knock_vel.x
-		velocity.z = move_toward(velocity.z, target_vel.z, 38.0 * delta) + _knock_vel.z
+		# Anti-stuck soft radial push if two tanks ever crowd/overlap in open ground
+		var sep_push := Vector3.ZERO
+		if _shield_timer <= 0.0:
+			for other in get_tree().get_nodes_in_group("tanks"):
+				if other is TankController and other != self and (other as TankController).is_alive() and (other as TankController)._shield_timer <= 0.0:
+					var dv := global_position - (other as Node3D).global_position
+					dv.y = 0.0
+					var dlen := dv.length()
+					if dlen > 0.001 and dlen < 1.95:
+						sep_push += dv.normalized() * (1.95 - dlen) * 9.5
+					elif dlen <= 0.001:
+						sep_push += Vector3(1.0, 0.0, 0.0) * 6.0
+
+		velocity.x = move_toward(velocity.x, target_vel.x, 38.0 * delta) + _knock_vel.x + sep_push.x
+		velocity.z = move_toward(velocity.z, target_vel.z, 38.0 * delta) + _knock_vel.z + sep_push.z
 		velocity.y = 0.0
 		move_and_slide()
 		global_position.y = 0.0
+		var spd2 := Vector2(velocity.x, velocity.z).length()
+		if _in_water and spd2 > 1.0 and _alive:
+			_water_fx_timer -= delta
+			_water_sfx_timer -= delta
+			if _water_fx_timer <= 0.0:
+				_water_fx_timer = 0.16
+				ExplosionFactory.spawn_water_splash(global_position, clampf(spd2 / 8.0, 0.65, 1.25))
+			if _water_sfx_timer <= 0.0:
+				_water_sfx_timer = 0.42
+				AudioManager.play("water_splash", -9.5, randf_range(0.88, 1.18))
 		if _tread_dust != null:
-			_tread_dust.emitting = (Vector2(velocity.x, velocity.z).length() > 1.6 and _alive)
+			_tread_dust.emitting = (spd2 > 1.6 and _alive and not _in_water)
 
 	if aim_vec.length() > 0.18:
 		var a := aim_vec.normalized()
@@ -900,6 +985,23 @@ func _physics_process(delta: float) -> void:
 
 	if _barrel_node != null:
 		_barrel_node.position = _barrel_rest_pos + Vector3(0.0, 0.0, _recoil * RECOIL_DISTANCE)
+
+	# Short directional ground aim bar whenever aiming normal shots (human players only, hidden during Super/Ultra reticle!)
+	if not is_ai_bot and not _is_ability_aiming and _alive and _aim_line_mesh != null:
+		var show_normal_aim := (aim_vec.length() > 0.18 or want_fire) if not is_local_pc else (aim_vec.length() > 0.18)
+		if show_normal_aim:
+			_aim_ring_mesh.visible = false
+			_aim_line_mesh.visible = true
+			var nmat := _aim_line_mesh.material_override as StandardMaterial3D
+			if nmat != null:
+				nmat.albedo_color = Color(player_color.r, player_color.g, player_color.b, 0.38)
+				nmat.emission = player_color
+			var nlen := 4.8
+			_aim_line_mesh.scale = Vector3(0.55, 1.0, nlen / 8.0)
+			var nmid := global_position + _aim_dir * (nlen * 0.5 + 0.95) + Vector3(0.0, 0.09, 0.0)
+			_aim_line_mesh.look_at_from_position(nmid, global_position + _aim_dir * (nlen + 1.5) + Vector3(0.0, 0.09, 0.0), Vector3.UP)
+		else:
+			_aim_line_mesh.visible = false
 
 	if _shop_ghost_mesh != null and _shop_ghost_mesh.visible:
 		var gp := get_shop_placement_pos()
@@ -917,20 +1019,44 @@ func _physics_process(delta: float) -> void:
 
 
 func _check_ram_impacts() -> void:
+	# Carry/drag pinned enemies right in front of the glowing plow until hitting a wall!
+	for pv in _ram_pinned:
+		if is_instance_valid(pv) and pv.is_alive():
+			pv.global_position = global_position + _ram_dir * 1.85
+			pv.global_position.y = 0.0
 	for i in range(get_slide_collision_count()):
 		var col := get_slide_collision(i).get_collider()
 		if col is TankController and col.player_id != player_id:
-			col.take_damage(1.8, player_id)
-			col.apply_knockback(_ram_dir * 24.0)
-			_ram_timer = 0.0
-			_clear_ram_plow()
-			ExplosionFactory.explode(global_position + _ram_dir * 1.0, 2.5, 0.0, 0.0, player_id, Color("#facc15"), 0.0, 0.9, false)
-			return
+			var en := col as TankController
+			if GameManager.is_friendly(player_id, en.player_id):
+				continue
+			if not _ram_hit_ids.has(en.player_id):
+				_ram_hit_ids[en.player_id] = true
+				en.take_damage(2.4, player_id)
+				en.apply_stun(0.35)
+				_ram_pinned.append(en)
+				ExplosionFactory.explode(en.global_position, 2.2, 0.0, 0.0, player_id, Color("#facc15"), 0.0, 0.7, false)
+			continue
 		var par: Node = col.get_parent() if col != null else null
 		if par != null and par.has_method("apply_damage"):
-			# Wrecking Ram smashes straight through destructible walls without stopping!
-			par.apply_damage(10.0, player_id)
-			ExplosionFactory.explode(global_position + _ram_dir * 1.0, 1.8, 0.0, 0.0, player_id, Color("#facc15"), 0.0, 0.55, false)
+			# Pinball Ram smashes destructible walls WITHOUT stopping & crushes pinned foes once per wall!
+			var wid := par.get_instance_id()
+			par.apply_damage(12.0, player_id)
+			if not _ram_crushed_wall_ids.has(wid):
+				_ram_crushed_wall_ids[wid] = true
+				for pv in _ram_pinned:
+					if is_instance_valid(pv) and pv.is_alive():
+						pv.take_damage(2.2, player_id)
+				ExplosionFactory.explode(global_position + _ram_dir * 1.2, 2.4, 0.0, 0.0, player_id, Color("#facc15"), 0.0, 0.75, false)
+		elif not _ram_pinned.is_empty():
+			# Slammed pinned enemies into a solid indestructible wall — HUGE crush bonus!
+			for pv in _ram_pinned:
+				if is_instance_valid(pv) and pv.is_alive():
+					pv.take_damage(2.6, player_id)
+			ExplosionFactory.explode(global_position + _ram_dir * 1.5, 3.0, 0.0, 0.0, player_id, Color("#facc15"), 0.0, 1.0, false)
+			_ram_timer = 0.0
+			_clear_ram_plow()
+			return
 
 
 func play_caster_sfx(sfx_name: String, vol_db: float = -1.5, pitch: float = 1.0) -> void:
@@ -1081,19 +1207,30 @@ func try_trigger_specific_ability(kind: String, aim_dir: Vector3) -> void:
 	if dir.length_squared() < 0.01:
 		dir = _aim_dir
 	_aim_dir = dir
+	# Snap turret immediately so hull orientation NEVER skews muzzle/ability shot direction on frame 0!
+	if _turret_node != null:
+		var snap_yaw := atan2(-dir.x, -dir.z)
+		_turret_node.rotation.y = wrapf(snap_yaw - rotation.y, -PI, PI)
 	var s: Dictionary = GameManager.players[player_id]
+	var t_info := GameManager.get_tank_info(tank_id)
 	if kind == "ultra":
 		if bool(s.ultra_ready):
 			var fired := TankAbilities.trigger_ultra(self, dir)
 			if fired:
 				GameManager.consume_ultra_charge(player_id)
 				NetworkManager.queue_haptic(player_id, "ultra")
+				ExplosionFactory.spawn_ability_icon(global_position, tank_id, true)
+				ExplosionFactory.trigger_camera_punch(-2.0, 0.30)
+				GameManager.ability_cast_event.emit(player_id, str(t_info.name), str(t_info.ultra_name), true, "#" + player_color.to_html(false))
 		return
 
 	if float(s.super_cd) <= 0.05:
 		s.super_cd = float(s.super_max_cd)
 		TankAbilities.trigger_super(self, dir)
 		NetworkManager.queue_haptic(player_id, "super")
+		ExplosionFactory.spawn_ability_icon(global_position, tank_id, false)
+		ExplosionFactory.trigger_camera_punch(-1.0, 0.16)
+		GameManager.ability_cast_event.emit(player_id, str(t_info.name), str(t_info.super_name), false, "#" + player_color.to_html(false))
 
 
 func take_damage(amount: float, attacker_id: int) -> void:
@@ -1164,8 +1301,10 @@ func reset_for_round(spawn_transform: Transform3D) -> void:
 	_slow_timer = 0.0
 	_boost_mult = 1.0
 	_boost_timer = 0.0
-	_shield_timer = 0.0
+	_shield_timer = 0.85
+	collision_mask = 1 | 8
 	_ram_timer = 0.0
+	_ai_path.clear()
 	_clear_ram_plow()
 	_update_ability_reticle(false, "super", Vector3.FORWARD, 0.0)
 	_fire_cd = 0.0
@@ -1207,6 +1346,7 @@ func respawn(override_xform: Variant = null) -> void:
 	_slow_timer = 0.0
 	_shield_timer = 1.5 if GameManager.match_mode == GameManager.MatchMode.TDM else SPAWN_SHIELD_TIME
 	_ram_timer = 0.0
+	_clear_ram_plow()
 	visible = true
 	global_transform = xf
 	set_deferred("collision_layer", 2)

@@ -28,9 +28,11 @@ var _team_roster_row: HBoxContainer
 var _target_lbl: Label
 var _target_spin: SpinBox
 var _lighting_pills_row: HBoxContainer
+var _bot_diff_row: HBoxContainer
 var _start_btn: Button
 var _mute_btn: Button
 var _split_sfx_btn: Button
+var _cam_mode_btn: Button
 var _vol_slider: HSlider
 
 # player_id -> { "card": PanelContainer, "vp": SubViewport, "pivot": Node3D,
@@ -46,10 +48,12 @@ func _ready() -> void:
 	GameManager.match_config_changed.connect(_refresh_mode_bar)
 	GraphicsSettings.tier_changed.connect(func(_t: int): _refresh_lighting_bar())
 	GraphicsSettings.split_sfx_changed.connect(func(_e: bool): _refresh_split_sfx_btn())
+	GraphicsSettings.cam_mode_changed.connect(func(_e: bool): _refresh_cam_mode_btn())
 	_refresh_qr()
 	_refresh_mode_bar()
 	_refresh_lighting_bar()
 	_refresh_split_sfx_btn()
+	_refresh_cam_mode_btn()
 	_refresh_players()
 
 
@@ -96,12 +100,12 @@ func _build_ui() -> void:
 	var title := Label.new()
 	title.text = "XXXL COUCH TANK ARENA"
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.add_theme_font_size_override("font_size", 46)
+	title.add_theme_font_size_override("font_size", 32)
 	title.add_theme_color_override("font_color", Color("#facc15"))
 	hdr.add_child(title)
 
 	var audio_box := HBoxContainer.new()
-	audio_box.add_theme_constant_override("separation", 10)
+	audio_box.add_theme_constant_override("separation", 8)
 	hdr.add_child(audio_box)
 
 	_split_sfx_btn = _make_pill("PHONE FIRE SFX", GraphicsSettings.split_phone_sfx, Color("#22c55e"))
@@ -112,6 +116,15 @@ func _build_ui() -> void:
 		_refresh_split_sfx_btn()
 	)
 	audio_box.add_child(_split_sfx_btn)
+
+	_cam_mode_btn = _make_pill("CAM: HUMANS", GraphicsSettings.frame_bots_in_camera, Color("#38bdf8"))
+	_cam_mode_btn.custom_minimum_size = Vector2(0, 38)
+	_cam_mode_btn.tooltip_text = "Switch between tight framing around human players vs zooming out to frame all bots too"
+	_cam_mode_btn.pressed.connect(func():
+		GraphicsSettings.set_frame_bots_in_camera(not GraphicsSettings.frame_bots_in_camera)
+		_refresh_cam_mode_btn()
+	)
+	audio_box.add_child(_cam_mode_btn)
 
 	_mute_btn = Button.new()
 	_mute_btn.text = "SFX ON"
@@ -127,7 +140,7 @@ func _build_ui() -> void:
 	_vol_slider.max_value = 1.0
 	_vol_slider.step = 0.05
 	_vol_slider.value = AudioManager.master_volume
-	_vol_slider.custom_minimum_size = Vector2(140, 28)
+	_vol_slider.custom_minimum_size = Vector2(90, 26)
 	_vol_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_vol_slider.value_changed.connect(func(v: float):
 		AudioManager.set_master_volume(v)
@@ -149,6 +162,20 @@ func _build_ui() -> void:
 	_lighting_pills_row = HBoxContainer.new()
 	_lighting_pills_row.add_theme_constant_override("separation", 6)
 	gfx_bar.add_child(_lighting_pills_row)
+
+	var gfx_spacer := Control.new()
+	gfx_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gfx_bar.add_child(gfx_spacer)
+
+	var bot_lbl := Label.new()
+	bot_lbl.text = "Bots:"
+	bot_lbl.add_theme_font_size_override("font_size", 15)
+	bot_lbl.add_theme_color_override("font_color", Color("#cbd5e1"))
+	gfx_bar.add_child(bot_lbl)
+
+	_bot_diff_row = HBoxContainer.new()
+	_bot_diff_row.add_theme_constant_override("separation", 6)
+	gfx_bar.add_child(_bot_diff_row)
 
 	var body := HBoxContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -434,6 +461,31 @@ func _refresh_mode_bar() -> void:
 			b.pressed.connect(func(): GameManager.set_mode_option(v))
 			_opt_pills_row.add_child(b)
 
+	# 4 Bot Difficulty Pills (Newbie | Normal | Pro | Expert) on top-right row so ZERO clipping!
+	if _bot_diff_row != null:
+		for ch in _bot_diff_row.get_children():
+			ch.queue_free()
+		for di in range(GameManager.BOT_DIFF_LABELS.size()):
+			var diff_i: int = di
+			var db_col := Color("#4ade80") if di == 0 else (Color("#38bdf8") if di == 1 else (Color("#f97316") if di == 2 else Color("#ef4444")))
+			var db := _make_pill(str(GameManager.BOT_DIFF_LABELS[di]), GameManager.bot_difficulty == diff_i, db_col)
+			db.custom_minimum_size = Vector2(0, 30)
+			db.add_theme_font_size_override("font_size", 12)
+			db.pressed.connect(func(): GameManager.set_bot_difficulty(diff_i))
+			_bot_diff_row.add_child(db)
+
+
+func _refresh_cam_mode_btn() -> void:
+	if _cam_mode_btn == null:
+		return
+	var on := GraphicsSettings.frame_bots_in_camera
+	_cam_mode_btn.text = "CAM: ALL + BOTS" if on else "CAM: HUMANS"
+	var st := _cam_mode_btn.get_theme_stylebox("normal") as StyleBoxFlat
+	if st != null:
+		st.bg_color = Color("#38bdf8") if on else Color(0.16, 0.21, 0.29, 0.96)
+		st.border_color = Color("#38bdf8") if on else Color(1, 1, 1, 0.16)
+	_cam_mode_btn.add_theme_color_override("font_color", Color("#082f49") if on else Color("#dbe4f0"))
+
 
 func _refresh_split_sfx_btn() -> void:
 	if _split_sfx_btn == null:
@@ -528,11 +580,16 @@ func _refresh_players() -> void:
 		tank_lbl.text = "%s (%s · %d HP)" % [str(info.name), str(info.role), int(info.max_hp)]
 
 		var ability_lbl: Label = slot.ability_lbl
-		if GameManager.is_team_mode():
-			var tid: int = int(s.get("team_id", 0))
-			ability_lbl.text = "TEAM %s  ·  %s / %s" % [GameManager.get_team_name(tid), str(info.super_name), str(info.ultra_name)]
-		else:
-			ability_lbl.text = "Super: %s  |  Ultra: %s" % [str(info.super_name), str(info.ultra_name)]
+		var super_desc := str(info.get("super_desc", ""))
+		var ultra_desc := str(info.get("ultra_desc", ""))
+		var team_prefix := ("TEAM %s  ·  " % GameManager.get_team_name(int(s.get("team_id", 0)))) if GameManager.is_team_mode() else ""
+		ability_lbl.text = "%sSUPER: %s — %s\nULTRA: %s — %s" % [
+			team_prefix, str(info.super_name), super_desc, str(info.ultra_name), ultra_desc
+		]
+		var hp_bar_el: ProgressBar = slot.hp_bar
+		var spd_bar_el: ProgressBar = slot.spd_bar
+		hp_bar_el.value = float(info.max_hp)
+		spd_bar_el.value = float(info.speed)
 
 		if str(slot.tank_id) != str(info.id):
 			slot.tank_id = str(info.id)
@@ -629,7 +686,7 @@ func _create_turntable_card(pid: int, col: Color) -> Dictionary:
 	# Live 3D SubViewport turntable
 	var svc := SubViewportContainer.new()
 	svc.stretch = true
-	svc.custom_minimum_size = Vector2(220, 170)
+	svc.custom_minimum_size = Vector2(140, 128)
 	svc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_child(svc)
 
@@ -719,9 +776,45 @@ func _create_turntable_card(pid: int, col: Color) -> Dictionary:
 	next_b.pressed.connect(func(): GameManager.cycle_player_tank(pid, 1))
 	cyc.add_child(next_b)
 
+	# 2 Simple Stat Bars: HEALTH & SPEED
+	var stats_box := VBoxContainer.new()
+	stats_box.add_theme_constant_override("separation", 3)
+	v.add_child(stats_box)
+
+	var make_stat := func(lbl_txt: String, max_v: float, fill_col: Color) -> ProgressBar:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		var l := Label.new()
+		l.text = lbl_txt
+		l.custom_minimum_size = Vector2(54, 0)
+		l.add_theme_font_size_override("font_size", 11)
+		l.add_theme_color_override("font_color", Color("#94a3b8"))
+		row.add_child(l)
+		var pb := ProgressBar.new()
+		pb.min_value = 0.0
+		pb.max_value = max_v
+		pb.show_percentage = false
+		pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pb.custom_minimum_size = Vector2(0, 10)
+		var bg_st := StyleBoxFlat.new()
+		bg_st.bg_color = Color(0.06, 0.08, 0.11, 0.9)
+		bg_st.set_corner_radius_all(4)
+		var fg_st := StyleBoxFlat.new()
+		fg_st.bg_color = fill_col
+		fg_st.set_corner_radius_all(4)
+		pb.add_theme_stylebox_override("background", bg_st)
+		pb.add_theme_stylebox_override("fill", fg_st)
+		row.add_child(pb)
+		stats_box.add_child(row)
+		return pb
+
+	var hp_bar_el: ProgressBar = make_stat.call("HEALTH", 12.0, Color("#ef4444"))
+	var spd_bar_el: ProgressBar = make_stat.call("SPEED", 9.6, Color("#38bdf8"))
+
 	var ability_lbl := Label.new()
 	ability_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ability_lbl.add_theme_font_size_override("font_size", 12)
+	ability_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ability_lbl.add_theme_font_size_override("font_size", 11)
 	ability_lbl.add_theme_color_override("font_color", Color("#cbd5e1"))
 	v.add_child(ability_lbl)
 
@@ -734,6 +827,8 @@ func _create_turntable_card(pid: int, col: Color) -> Dictionary:
 		"badge": badge,
 		"tank_lbl": tank_lbl,
 		"ability_lbl": ability_lbl,
+		"hp_bar": hp_bar_el,
+		"spd_bar": spd_bar_el,
 		"rdy": rdy,
 	}
 

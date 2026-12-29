@@ -10,7 +10,11 @@ signal player_left(player_id: int)
 signal match_phase_changed(new_phase: String)
 signal match_config_changed
 signal kill_feed_event(killer_id: int, killer_tank: String, victim_id: int, victim_tank: String)
+signal ability_cast_event(player_id: int, tank_name: String, ability_name: String, is_ultra: bool, color_hex: String)
 signal stats_updated
+
+enum BotDifficulty { NEWBIE, NORMAL, PRO, EXPERT }
+const BOT_DIFF_LABELS := ["NEWBIE", "NORMAL", "PRO", "EXPERT"]
 
 enum Phase { LOBBY, COUNTDOWN, PLAYING, ROUND_OVER, MATCH_OVER }
 enum MatchMode { LAST_TANK_STANDING, DEATHMATCH, KING_OF_THE_HILL, ZOMBIES, TDM, CONQUEST }
@@ -38,92 +42,112 @@ const PLAYER_COLORS := [
 const TANK_ROSTER := [
 	{
 		"id": "cowboy", "name": "Cowboy", "role": "Infantry",
-		"accent": "#c28b52", "max_hp": 4, "speed": 7.6, "turn_speed": 4.2,
+		"accent": "#c28b52", "max_hp": 10, "speed": 7.6, "turn_speed": 4.2,
 		"fire_cd": 0.42, "proj_speed": 26.0, "proj_dmg": 1.0,
 		"special_ammo": "Golden Ricochet", "special_max": 10,
-		"super_name": "Fan the Hammer", "super_cd": 8.0,
-		"ultra_name": "High Noon Duel", "ultra_kills": 1, "ultra_hits": 5,
+		"super_name": "Lasso + Quickdraw", "super_cd": 12.0,
+		"super_desc": "Golden lasso yank + 4 bouncing slugs",
+		"ultra_name": "High Noon Duel", "ultra_kills": 2, "ultra_hits": 6,
+		"ultra_desc": "Marks 5 foes, fires giant 2x gold slugs",
 		"glb": "res://assets/tanks/cowboy.glb",
 	},
 	{
 		"id": "pyro", "name": "Pyro", "role": "Infantry",
-		"accent": "#f97316", "max_hp": 4, "speed": 7.4, "turn_speed": 4.0,
-		"fire_cd": 0.30, "proj_speed": 18.0, "proj_dmg": 0.75,
+		"accent": "#f97316", "max_hp": 10, "speed": 7.4, "turn_speed": 4.0,
+		"fire_cd": 0.40, "proj_speed": 18.0, "proj_dmg": 0.95,
 		"special_ammo": "Dragon's Breath", "special_max": 10,
-		"super_name": "Flame Jet", "super_cd": 9.0,
-		"ultra_name": "Twin Tornado", "ultra_kills": 1, "ultra_hits": 3,
+		"super_name": "Flame Jet", "super_cd": 13.5,
+		"super_desc": "Long-range sweeping flamethrower",
+		"ultra_name": "Triple Tornado", "ultra_kills": 2, "ultra_hits": 4,
+		"ultra_desc": "3 huge fast orbiting fire tornadoes",
 		"glb": "res://assets/tanks/pyro.glb",
 	},
 	{
 		"id": "slugger", "name": "Slugger", "role": "Infantry",
-		"accent": "#eab308", "max_hp": 5, "speed": 7.0, "turn_speed": 3.8,
-		"fire_cd": 0.56, "proj_speed": 22.0, "proj_dmg": 1.25,
+		"accent": "#eab308", "max_hp": 10, "speed": 7.0, "turn_speed": 3.8,
+		"fire_cd": 0.50, "proj_speed": 22.0, "proj_dmg": 1.15,
 		"special_ammo": "Bunker Buster", "special_max": 8,
-		"super_name": "Wrecking Ram", "super_cd": 9.0,
-		"ultra_name": "Earthshaker Leap", "ultra_kills": 1, "ultra_hits": 0,
+		"super_name": "Pinball Ram", "super_cd": 13.5,
+		"super_desc": "Plows through & wall-slams foes",
+		"ultra_name": "Earthshaker Leap", "ultra_kills": 2, "ultra_hits": 0,
+		"ultra_desc": "Massive 10.5m leap shockwave",
 		"glb": "res://assets/tanks/slugger.glb",
 	},
 	{
 		"id": "ninja", "name": "Ninja", "role": "Scout",
-		"accent": "#9333ea", "max_hp": 3, "speed": 9.4, "turn_speed": 5.2,
-		"fire_cd": 0.34, "proj_speed": 30.0, "proj_dmg": 0.9,
+		"accent": "#9333ea", "max_hp": 8, "speed": 9.4, "turn_speed": 5.2,
+		"fire_cd": 0.40, "proj_speed": 30.0, "proj_dmg": 1.0,
 		"special_ammo": "Shadow Kunai", "special_max": 12,
-		"super_name": "Shuriken Dance", "super_cd": 10.0,
-		"ultra_name": "Samurai Slash", "ultra_kills": 1, "ultra_hits": 5,
+		"super_name": "Shuriken Dance", "super_cd": 15.0,
+		"super_desc": "Short dash + 8 shurikens in circle",
+		"ultra_name": "Samurai Slash", "ultra_kills": 2, "ultra_hits": 6,
+		"ultra_desc": "11m freeze-dash mega pancake split",
 		"glb": "res://assets/tanks/ninja.glb",
 	},
 	{
 		"id": "spectre", "name": "Spectre", "role": "Scout",
-		"accent": "#22d3ee", "max_hp": 3, "speed": 9.0, "turn_speed": 5.0,
-		"fire_cd": 0.48, "proj_speed": 36.0, "proj_dmg": 1.15,
+		"accent": "#22d3ee", "max_hp": 8, "speed": 9.0, "turn_speed": 5.0,
+		"fire_cd": 0.46, "proj_speed": 36.0, "proj_dmg": 1.15,
 		"special_ammo": "Pulse Beams", "special_max": 10,
-		"super_name": "Rail Pierce", "super_cd": 9.0,
-		"ultra_name": "Lightning Orb", "ultra_kills": 1, "ultra_hits": 3,
+		"super_name": "Rail Pierce", "super_cd": 13.5,
+		"super_desc": "Wall-piercing cyan laser beam",
+		"ultra_name": "Lightning Orb", "ultra_kills": 2, "ultra_hits": 4,
+		"ultra_desc": "Huge zap orb + 2s EMP detonation",
 		"glb": "res://assets/tanks/spectre.glb",
 	},
 	{
 		"id": "boomer", "name": "Boomer", "role": "Scout",
-		"accent": "#ef4444", "max_hp": 3, "speed": 9.2, "turn_speed": 5.1,
-		"fire_cd": 0.40, "proj_speed": 24.0, "proj_dmg": 0.9,
+		"accent": "#ef4444", "max_hp": 8, "speed": 9.2, "turn_speed": 5.1,
+		"fire_cd": 0.42, "proj_speed": 24.0, "proj_dmg": 0.95,
 		"special_ammo": "Skim Discs", "special_max": 10,
-		"super_name": "Ricochet Blitz", "super_cd": 8.0,
-		"ultra_name": "Sawblade Cyclone", "ultra_kills": 1, "ultra_hits": 3,
+		"super_name": "Magnet Saw", "super_cd": 12.0,
+		"super_desc": "Auto-bounces between 3 foes & returns",
+		"ultra_name": "Sawblade Cyclone", "ultra_kills": 2, "ultra_hits": 4,
+		"ultra_desc": "6 orbiting blades + speed boost",
 		"glb": "res://assets/tanks/boomer.glb",
 	},
 	{
 		"id": "artillery", "name": "Artillery", "role": "Destroyer",
-		"accent": "#84a94d", "max_hp": 4, "speed": 6.2, "turn_speed": 3.4,
-		"fire_cd": 0.72, "proj_speed": 28.0, "proj_dmg": 1.5,
+		"accent": "#84a94d", "max_hp": 12, "speed": 6.2, "turn_speed": 3.4,
+		"fire_cd": 0.54, "proj_speed": 28.0, "proj_dmg": 1.25,
 		"special_ammo": "Flak Airburst", "special_max": 8,
-		"super_name": "Cluster Mortar", "super_cd": 10.0,
-		"ultra_name": "Orbital Laser Sweep", "ultra_kills": 2, "ultra_hits": 0,
+		"super_name": "Bunker Rain", "super_cd": 15.0,
+		"super_desc": "3 staggered frag mortars in a line",
+		"ultra_name": "Orbital Laser Sweep", "ultra_kills": 3, "ultra_hits": 0,
+		"ultra_desc": "Live-steered giant sky fire beam",
 		"glb": "res://assets/tanks/artillery.glb",
 	},
 	{
 		"id": "atomic", "name": "Atomic", "role": "Destroyer",
-		"accent": "#84cc16", "max_hp": 5, "speed": 6.0, "turn_speed": 3.2,
-		"fire_cd": 0.76, "proj_speed": 22.0, "proj_dmg": 1.6,
+		"accent": "#84cc16", "max_hp": 12, "speed": 6.0, "turn_speed": 3.2,
+		"fire_cd": 0.56, "proj_speed": 22.0, "proj_dmg": 1.30,
 		"special_ammo": "Isotope Shells", "special_max": 8,
-		"super_name": "Uranium Core", "super_cd": 10.0,
-		"ultra_name": "Meltdown", "ultra_kills": 2, "ultra_hits": 0,
+		"super_name": "Uranium Core", "super_cd": 15.0,
+		"super_desc": "Fast pull-in, green rad FX, 3.8 dmg",
+		"ultra_name": "Meltdown", "ultra_kills": 3, "ultra_hits": 0,
+		"ultra_desc": "Colossal 12.5m nuke + fallout zone",
 		"glb": "res://assets/tanks/atomic.glb",
 	},
 	{
 		"id": "toxic", "name": "Toxic", "role": "Destroyer",
-		"accent": "#4ade80", "max_hp": 4, "speed": 6.8, "turn_speed": 3.6,
-		"fire_cd": 0.28, "proj_speed": 20.0, "proj_dmg": 0.7,
+		"accent": "#4ade80", "max_hp": 12, "speed": 6.8, "turn_speed": 3.6,
+		"fire_cd": 0.40, "proj_speed": 20.0, "proj_dmg": 0.95,
 		"special_ammo": "Acid Globs", "special_max": 8,
-		"super_name": "Sludge Cannon", "super_cd": 9.0,
-		"ultra_name": "Bio-Mortar Volley", "ultra_kills": 1, "ultra_hits": 3,
+		"super_name": "Acid Bubble Trap", "super_cd": 13.5,
+		"super_desc": "Sticks, slows, green phone & pops",
+		"ultra_name": "Bio-Mortar Volley", "ultra_kills": 2, "ultra_hits": 4,
+		"ultra_desc": "10 spiraling acid canisters",
 		"glb": "res://assets/tanks/toxic.glb",
 	},
 	{
 		"id": "burster", "name": "Burster", "role": "Destroyer",
-		"accent": "#c0ca33", "max_hp": 5, "speed": 6.0, "turn_speed": 3.2,
-		"fire_cd": 0.58, "proj_speed": 24.0, "proj_dmg": 1.35,
+		"accent": "#c0ca33", "max_hp": 12, "speed": 6.0, "turn_speed": 3.2,
+		"fire_cd": 0.52, "proj_speed": 24.0, "proj_dmg": 1.25,
 		"special_ammo": "Micro-Rockets", "special_max": 8,
-		"super_name": "Micro-Swarm", "super_cd": 9.0,
-		"ultra_name": "Air Volley", "ultra_kills": 2, "ultra_hits": 0,
+		"super_name": "Micro-Swarm", "super_cd": 13.5,
+		"super_desc": "5 curving homing micro-missiles",
+		"ultra_name": "Air Volley", "ultra_kills": 3, "ultra_hits": 0,
+		"ultra_desc": "Radar target 20-missile airstrike",
 		"glb": "res://assets/tanks/burster.glb",
 	},
 ]
@@ -135,6 +159,7 @@ const ROUND_OVER_DURATION := 4.0
 var phase: int = Phase.LOBBY
 var match_mode: int = MatchMode.TDM
 var map_id: int = MapId.FOREST_SAWMILL
+var bot_difficulty: int = BotDifficulty.NORMAL
 var team_count: int = 2          # 2, 3, or 4 for TDM (Conquest always 2)
 var friendly_fire: bool = false
 var target_score: int = 20       # Shared custom ticket/kill/round limit (1-999)
@@ -306,6 +331,15 @@ func set_target_score(val: int) -> void:
 		MatchMode.CONQUEST:
 			conquest_tickets = target_score
 	match_config_changed.emit()
+
+
+func set_bot_difficulty(diff: int) -> void:
+	bot_difficulty = clampi(diff, BotDifficulty.NEWBIE, BotDifficulty.EXPERT)
+	match_config_changed.emit()
+
+
+func get_bot_difficulty_label() -> String:
+	return str(BOT_DIFF_LABELS[clampi(bot_difficulty, 0, BOT_DIFF_LABELS.size() - 1)])
 
 
 func set_team_count(cnt: int) -> void:
@@ -508,8 +542,9 @@ func get_roster_json() -> Array:
 	for t in TANK_ROSTER:
 		out.append({
 			"id": t.id, "name": t.name, "role": t.role, "accent": t.accent,
-			"max_hp": t.max_hp, "special_ammo": t.special_ammo,
+			"max_hp": t.max_hp, "speed": t.speed, "special_ammo": t.special_ammo,
 			"super_name": t.super_name, "ultra_name": t.ultra_name,
+			"super_desc": t.get("super_desc", ""), "ultra_desc": t.get("ultra_desc", ""),
 		})
 	return out
 

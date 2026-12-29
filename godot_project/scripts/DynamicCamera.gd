@@ -7,10 +7,10 @@ extends Camera3D
 @export var pitch_deg := 57.0
 @export var base_fov := 28.0
 @export var min_distance := 22.0
-@export var max_distance := 88.0
+@export var max_distance := 54.0
 @export var arena_half_extents := Vector2(40.0, 30.0)
-@export var pad_margin := 10.5
-@export var follow_lerp := 4.5
+@export var pad_margin := 9.2
+@export var follow_lerp := 5.0
 
 var _target_focus := Vector3.ZERO
 var _target_dist := 44.0
@@ -36,18 +36,18 @@ func set_tracked_tanks(tanks: Array[TankController]) -> void:
 
 func set_lobby_overview() -> void:
 	_target_focus = Vector3(0.0, 0.0, 0.0)
-	_target_dist = clampf(maxf(arena_half_extents.x * 1.95, arena_half_extents.y * 2.55), 52.0, max_distance)
+	_target_dist = clampf(maxf(arena_half_extents.x * 1.95, arena_half_extents.y * 2.55), 52.0, 88.0)
 
 
 func add_shake(amount: float, dir: Vector3 = Vector3.ZERO) -> void:
 	if amount <= 0.01:
 		return
 	var now := Time.get_ticks_msec()
-	# Prevent rapid multi-player bullet spam from pinning trauma to max constantly
-	if now - _last_shake_ms < 85 and amount < _trauma:
+	if now - _last_shake_ms < 110 and amount < _trauma:
 		return
 	_last_shake_ms = now
-	_trauma = minf(0.55, _trauma + amount * 0.65)
+	# Restrained trauma reserved for Supers & Ultras!
+	_trauma = minf(0.34, _trauma + amount * 0.45)
 	if dir.length_squared() > 0.01:
 		var flat := Vector3(dir.x, 0.0, dir.z).normalized()
 		_shake_dir = (_shake_dir * 0.4 + flat * 0.6).normalized()
@@ -82,14 +82,37 @@ func _process(delta: float) -> void:
 		if not found:
 			set_lobby_overview()
 	elif GameManager.phase == GameManager.Phase.PLAYING and not _tracked_tanks.is_empty():
+		# Prioritize HUMAN players (+ nearby active combat threats within 22m) so large
+		# bot matches stay tightly zoomed on your actual fight instead of zooming out to Mars!
+		var focus_pool: Array[TankController] = []
+		var humans: Array[TankController] = []
+		var alive_all: Array[TankController] = []
+		for t in _tracked_tanks:
+			if t == null or not is_instance_valid(t) or not t.visible or not t.is_alive():
+				continue
+			alive_all.append(t)
+			if not t.is_ai_bot:
+				humans.append(t)
+		if GraphicsSettings.frame_bots_in_camera or humans.is_empty():
+			# Switch ON (or pure AI demo): frame ALL active tanks including distant bots!
+			focus_pool = alive_all
+		else:
+			for h in humans:
+				focus_pool.append(h)
+			# Include enemies near humans so duels frame cleanly without zooming out wide
+			var h_center := Vector3.ZERO
+			for h in humans:
+				h_center += h.global_position
+			h_center /= float(humans.size())
+			for a in alive_all:
+				if a.is_ai_bot and a.global_position.distance_to(h_center) <= 21.0:
+					focus_pool.append(a)
 		var min_x := 1e9
 		var max_x := -1e9
 		var min_z := 1e9
 		var max_z := -1e9
 		var count := 0
-		for t in _tracked_tanks:
-			if t == null or not is_instance_valid(t) or not t.visible:
-				continue
+		for t in focus_pool:
 			var p := t.global_position
 			min_x = minf(min_x, p.x)
 			max_x = maxf(max_x, p.x)
@@ -109,7 +132,8 @@ func _process(delta: float) -> void:
 
 			var dist_x := (span_x * 0.5) / maxf(0.01, tan(hfov * 0.5))
 			var dist_z := (span_z * 0.5 * sin(deg_to_rad(pitch_deg))) / maxf(0.01, tan(vfov * 0.5))
-			_target_dist = clampf(maxf(dist_x, dist_z), min_distance, max_distance)
+			var combat_cap := 88.0 if GraphicsSettings.frame_bots_in_camera else (54.0 if humans.size() <= 2 else 62.0)
+			_target_dist = clampf(maxf(dist_x, dist_z), min_distance, combat_cap)
 	else:
 		set_lobby_overview()
 
