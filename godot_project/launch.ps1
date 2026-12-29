@@ -1,4 +1,4 @@
-﻿# Automatic Download-and-Play Launcher for XXXL Couch Tank Game (Windows)
+# Automatic Download-and-Play Launcher for XXXL Couch Tank Game (Windows)
 # - Auto-finds Godot 4 (or auto-downloads official Godot 4.8-stable portable)
 # - Closes any stale copy of this game so ports 8080/8081 never collide
 # - Auto-imports 3D assets ONLY when .godot/ is missing or .glb / textures changed
@@ -221,22 +221,41 @@ if ($NeedsImport) {
         Write-Host "Import complete!" -ForegroundColor Green
     }
 } else {
-    Write-Host "Assets up to date — skipping import!" -ForegroundColor DarkGreen
+    Write-Host "Assets up to date - skipping import!" -ForegroundColor DarkGreen
 }
 
 # Launch the game!
 Write-Host ""
 Write-Host "Starting game..." -ForegroundColor Green
-$proc = Start-Process -FilePath $GodotGui -ArgumentList @("--path", "`"$ProjDir`"") -PassThru
+$RunLog = Join-Path $ProjDir "last_run.log"
+Remove-Item -Force -ErrorAction SilentlyContinue $RunLog
+$proc = Start-Process -FilePath $GodotGui -ArgumentList @("--path", "`"$ProjDir`"", "--log-file", "`"$RunLog`"") -PassThru
 
-Start-Sleep -Seconds 3
+Start-Sleep -Seconds 4
 if ($proc.HasExited -and $proc.ExitCode -ne 0) {
     Write-Host ""
     Write-Host "[ERROR] Game exited immediately (code $($proc.ExitCode))." -ForegroundColor Red
-    Write-Host "Re-running with console output so you can see the error:" -ForegroundColor Yellow
-    & $GodotConsole --path $ProjDir --log-file $LogFile
+    if (Test-Path $RunLog) {
+        Write-Host "--- last_run.log ---" -ForegroundColor Yellow
+        Get-Content $RunLog -Tail 40
+    } else {
+        & $GodotConsole --path $ProjDir --log-file $LogFile
+    }
     Read-Host "Press Enter to exit"
     exit 1
+}
+
+if (Test-Path $RunLog) {
+    $runText = Get-Content $RunLog -Raw -ErrorAction SilentlyContinue
+    if ($runText -match "SCRIPT ERROR:|ERROR: Failed to load script|Parse Error:|Compile Error:") {
+        Write-Host ""
+        Write-Host "[ERROR] Godot reported script errors on launch (see $RunLog):" -ForegroundColor Red
+        Get-Content $RunLog | Where-Object { $_ -match "ERROR:|at:|res://|NetworkManager" } | Select-Object -First 25 | ForEach-Object {
+            Write-Host "  $_" -ForegroundColor Yellow
+        }
+        Read-Host "Press Enter to exit"
+        exit 1
+    }
 }
 
 Write-Host "Game launched! You can close this window anytime." -ForegroundColor Cyan
